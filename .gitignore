@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# macOS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Runtime workspaces & user data
+workspace/
+workspace-demo/
+data/
+.workbench.json
+*.sqlite3*
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets & local configs
+.env
+.env.*
+!.env.example
+credentials.json
+*.pem
+*.key
+
+# Compiled helpers & large media
+*.app/
+*.mp4
+*.mov
+*.mp3
+*.wav
+*.m4a
+*.zip
+*.log
+*.tmp

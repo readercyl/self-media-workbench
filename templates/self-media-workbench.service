@@ -1,0 +1,13 @@
+[Unit]
+Description=SelfMediaWorkbench local web server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/PATH/TO/self-media-workbench
+ExecStart=/usr/bin/python3 /PATH/TO/self-media-workbench/app/workbench.py run --root /PATH/TO/YOUR_WORKSPACE/data --workspace /PATH/TO/YOUR_WORKSPACE --port 18520
+Restart=on-failure
+Environment=WORKBENCH_GIT_SYNC=0
+
+[Install]
+WantedBy=multi-user.target

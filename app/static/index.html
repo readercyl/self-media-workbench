@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>自媒体工作台 · SelfMediaWorkbench</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="brand-mark">
+        <span id="brandLogo" class="brand-logo">自媒体</span>
+        <span id="brandSub" class="brand-sub">工作台</span>
+      </div>
+      <nav id="topNav" class="nav-pill" aria-label="主导航"></nav>
+    </div>
+
+    <div class="tb-right">
+      <div id="statusPills" class="status-pills"></div>
+      <button id="settingsBtn" class="icon-btn icon-btn-static" data-action="open-settings-modal" aria-label="工作台设置">
+        <svg class="st-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <button id="refreshBtn" class="icon-btn" title="仅重载本地看板数据（不触发四端抓取）" aria-label="重载本地数据">↻</button>
+    </div>
+  </header>
+
+  <main id="app" class="canvas">
+    <div class="loading-shell">正在加载商单编辑部实时数据…</div>
+  </main>
+
+  <button type="button" id="backToTopBtn" class="fab-top" data-action="scroll-top" title="回到顶部" aria-label="回到顶部" aria-hidden="true" tabindex="-1">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+  </button>
+
+  <div id="toast" class="toast" role="status" popover="manual"></div>
+  <dialog id="lightbox" class="lightbox"></dialog>
+  <dialog id="modal" class="modal-dlg"></dialog>
+  <dialog id="videoDlg" class="modal-dlg video-dlg"></dialog>
+  <dialog id="confirmDlg" class="modal-dlg confirm-dlg"></dialog>
+
+  <script>window.WORKBENCH_TOKEN = "__TOKEN__";</script>
+  <script src="/app.js"></script>
+</body>
+</html>

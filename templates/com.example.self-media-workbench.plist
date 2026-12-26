@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.example.self-media-workbench</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>/PATH/TO/self-media-workbench/app/workbench.py</string>
+        <string>run</string>
+        <string>--root</string>
+        <string>/PATH/TO/YOUR_WORKSPACE/data</string>
+        <string>--workspace</string>
+        <string>/PATH/TO/YOUR_WORKSPACE</string>
+        <string>--port</string>
+        <string>18520</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/PATH/TO/self-media-workbench</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>WORKBENCH_GIT_SYNC</key>
+        <string>0</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/PATH/TO/YOUR_WORKSPACE/data/.ai/server.log</string>
+    <key>StandardErrorPath</key>
+    <string>/PATH/TO/YOUR_WORKSPACE/data/.ai/server.err.log</string>
+</dict>
+</plist>

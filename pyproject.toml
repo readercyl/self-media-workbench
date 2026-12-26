@@ -1,0 +1,15 @@
+[project]
+name = "self-media-workbench"
+version = "0.6.0"
+description = "Local-first multi-platform self-media workbench: benchmark library, topic dissection, approval, scheduled publish, and metrics dashboard."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "Pillow>=9.5.0",
+    "numpy>=1.24.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/readercyl/self-media-workbench"
+Repository = "https://github.com/readercyl/self-media-workbench"
