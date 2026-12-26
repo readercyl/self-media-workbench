@@ -10,7 +10,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "0.5.1"
+VERSION = "0.1.0"
 CST = dt.timezone(dt.timedelta(hours=8))
 _HASHTAG_RE = re.compile(r"#([^\s#\[\]【】]+?)(?:\[话题\]#|(?=\s|#|$))")
 _METRIC_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([万千kKwW]?)")
