@@ -1112,7 +1112,11 @@ def query_overview_bundle(
         if limit_days and limit_days > 0:
             sql += " LIMIT ?"
             params = (int(limit_days),)
-        h_rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        try:
+            h_rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        except sqlite3.OperationalError:
+            # Fresh unified workbench.db before metrics tables are initialized/populated
+            return [], [], {"today": 0, "d7": 0, "d30": 0, "has_data": False}
         h_rows.reverse()
         history = [
             {

@@ -286,6 +286,13 @@ def serve(root, port=0, builder=None, workspace=None):
             os.environ["OPENAI_API_KEY"] = ak
     _apply_openai_env(store.settings(), _load_local_secrets())
     store.close()
+    # Ensure unified workbench.db contains metrics tables on fresh workspaces
+    try:
+        metrics_store_mod = __import__("metrics_store")
+        _mc = metrics_store_mod.open_db(metrics_store_mod.db_path_for(metrics.metrics_dir(root)))
+        _mc.close()
+    except Exception:
+        pass
     manager = Jobs(root)
     token = secrets.token_urlsafe(24)
     assets = Path(__file__).parent / "static"
