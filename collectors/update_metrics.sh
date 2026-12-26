@@ -350,6 +350,10 @@ print(json.dumps({
 }, ensure_ascii=False))
 PY
 )"
+  if ! command -v ego-browser >/dev/null 2>&1; then
+    echo "错误：未找到 ego-browser 命令。自动采集需要安装 macOS 版 ego lite 并登录各平台创作者后台；若不使用自动采集，可跳过并手动导入数据。" >&2
+    exit 127
+  fi
   set +e
   {
     printf 'const RUN_CONFIG = %s;\n' "$CONFIG_JSON"

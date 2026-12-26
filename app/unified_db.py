@@ -218,20 +218,27 @@ def migrate_legacy_metrics_db(old_metrics_db: Path, target_unified_db: Path) -> 
         for tbl in metrics_tables:
             if tbl not in src_tables:
                 continue
-            ddl_row = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone()
-            if tbl not in existing and ddl_row and ddl_row[0]:
-                dst.execute(ddl_row[0])
-            dst_cnt = dst.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0]
-            if dst_cnt > 0:
-                continue
-            rows = src.execute(f'SELECT * FROM "{tbl}"').fetchall()
-            if not rows:
-                continue
-            cols = [d[0] for d in src.execute(f'SELECT * FROM "{tbl}" LIMIT 0').description]
-            placeholders = ",".join("?" for _ in cols)
-            col_list = ",".join(f'"{c}"' for c in cols)
-            dst.executemany(f'INSERT OR REPLACE INTO "{tbl}" ({col_list}) VALUES ({placeholders})', rows)
-            counts[tbl] = len(rows)
+            try:
+                ddl_row = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone()
+                if tbl not in existing and ddl_row and ddl_row[0]:
+                    dst.execute(ddl_row[0])
+                dst_cnt = dst.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0]
+                if dst_cnt > 0:
+                    continue
+                src_cols = [d[0] for d in src.execute(f'SELECT * FROM "{tbl}" LIMIT 0').description]
+                dst_cols = [r[1] for r in dst.execute(f'PRAGMA table_info("{tbl}")').fetchall()]
+                common_cols = [c for c in src_cols if c in dst_cols]
+                if not common_cols:
+                    continue
+                col_list = ",".join(f'"{c}"' for c in common_cols)
+                placeholders = ",".join("?" for _ in common_cols)
+                rows = src.execute(f'SELECT {col_list} FROM "{tbl}"').fetchall()
+                if not rows:
+                    continue
+                dst.executemany(f'INSERT OR REPLACE INTO "{tbl}" ({col_list}) VALUES ({placeholders})', rows)
+                counts[tbl] = len(rows)
+            except Exception as exc:
+                print(f"[unified_db] skip legacy table {tbl}: {exc}")
         dst.commit()
     finally:
         src.close()

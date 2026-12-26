@@ -36,11 +36,12 @@ def get_workspace(data_root: Optional[Path] = None) -> Path:
         p = Path(data_root).expanduser().resolve()
         if p.name in ("data", "数据"):
             p = p.parent
-        # Support legacy <workspace>/自媒体工作台/data layout
-        if p.name == "自媒体工作台" or any((p.parent / sub).is_dir() for sub in ("数据", "数据与复盘", "生产中", "已发布")):
-            return p.parent
-        if any((p / sub).is_dir() for sub in ("数据", "数据与复盘", "生产中")):
+        # Check p itself first so a sibling 数据/ in p.parent never hijacks workspace detection
+        if any((p / sub).is_dir() for sub in ("数据", "数据与复盘", "生产中", "已发布")):
             return p
+        # Support legacy <workspace>/自媒体工作台/data layout explicitly
+        if p.name == "自媒体工作台" and any((p.parent / sub).is_dir() for sub in ("数据", "数据与复盘", "生产中", "已发布")):
+            return p.parent
         return p
     return REPO_ROOT / "workspace"
 

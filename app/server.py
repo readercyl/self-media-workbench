@@ -1134,7 +1134,17 @@ def serve(root, port=0, builder=None, workspace=None):
                     target = (ep_dir / dname).resolve()
                     if target.parent != ep_dir.resolve():
                         raise ValueError("非法的文档路径")
-                    target.write_text(content, encoding="utf-8")
+                    fd, tmp_name = tempfile.mkstemp(prefix=".doc_", suffix=".tmp", dir=str(ep_dir))
+                    tmp_path = Path(tmp_name)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                            fh.write(content)
+                            fh.flush()
+                            os.fsync(fh.fileno())
+                        tmp_path.replace(target)
+                    except Exception:
+                        tmp_path.unlink(missing_ok=True)
+                        raise
                     return self.reply({
                         "ok": True,
                         "stage": stage,

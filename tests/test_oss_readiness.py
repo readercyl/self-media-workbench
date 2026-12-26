@@ -41,6 +41,17 @@ class TestOpenSourceReadiness(unittest.TestCase):
             self.assertIsNone(paths.glossary_path(data_dir))
             self.assertIsNone(paths.voice_guide_path(data_dir))
 
+    def test_get_workspace_does_not_hijack_parent(self):
+        with tempfile.TemporaryDirectory() as td:
+            parent = Path(td)
+            (parent / "数据").mkdir()
+            (parent / "生产中").mkdir()
+            child = parent / "my_ws"
+            child_data = child / "数据"
+            child_data.mkdir(parents=True)
+            paths.set_workspace(None)
+            self.assertEqual(paths.get_workspace(child_data), child.resolve())
+
     def test_engines_none_and_openai_compat(self):
         avail_none = engines.availability("none")
         self.assertTrue(avail_none["installed"])
