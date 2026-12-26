@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Growth feedback loop for SelfMediaWorkbench:
-1. Auto-updates 实验批台账.md Section 一 (M1-M5 summary) from video_registry.json + metrics.db.
+1. Auto-updates 实验批台账.md Section 一 (M1-M5 summary) from video_registry.json + workbench.db.
 2. Backfills outcome_stats onto topics.json, cases.json, and creators.json (non-destructive).
 3. Ranks idle primary-scope cases into data/.ai/growth_picks.json (low-fan + save/like + recency) + sequel suggestions.
 """
@@ -131,7 +131,7 @@ def _render_format_table(reg: Dict[str, Any], metrics_by_vid: Dict[str, Dict[str
 
     lines = [
         START_MARKER,
-        f"> *自动刷新于 {datetime.datetime.now(CST).strftime('%Y-%m-%d %H:%M')}（真源：`video_registry.json` + `metrics.db`）*",
+        f"> *自动刷新于 {datetime.datetime.now(CST).strftime('%Y-%m-%d %H:%M')}（真源：`video_registry.json` + `workbench.db`）*",
         "",
         "| 形态编号 | 画面形态名称 | 已发条数 | 过线条数（小红书≥200赞） | 平均跨端赞藏 | 平均千播涨粉 | 高纯占比 | 已归档期次 |",
         "|---|---|:---:|:---:|:---:|:---:|:---:|---|",

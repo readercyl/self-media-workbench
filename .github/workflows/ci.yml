@@ -15,7 +15,7 @@ jobs:
           python-version: "3.11"
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Install Python deps
         run: pip install -r requirements.txt
       - name: Syntax checks (Python, JS, Shell)
@@ -29,7 +29,7 @@ jobs:
           npm test
       - name: Privacy & hardcoded path scan
         run: |
-          if grep -rnE "/Users/[a-zA-Z0-9_-]+|19173401452|39208402686|oc_5ec84dc2|04-在跑项目|01-AI自媒体|01-个人档案|sk-[a-zA-Z0-9]{16,}" app collectors skills examples templates start.py README.md; then
+          if grep -rniE "/Users/[a-zA-Z0-9_-]+|19173401452|39208402686|oc_5ec84dc2|04-在跑项目|01-AI自媒体|01-个人档案|sk-[a-zA-Z0-9]{16,}|com\.qingcheng\.|qingcheng_ai_" app collectors skills examples templates start.py README.md; then
             echo "::error::Detected personal path or sensitive identifier!"
             exit 1
           fi

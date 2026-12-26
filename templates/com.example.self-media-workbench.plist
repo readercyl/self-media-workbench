@@ -10,7 +10,7 @@
         <string>/PATH/TO/self-media-workbench/app/workbench.py</string>
         <string>run</string>
         <string>--root</string>
-        <string>/PATH/TO/YOUR_WORKSPACE/data</string>
+        <string>/PATH/TO/YOUR_WORKSPACE/数据</string>
         <string>--workspace</string>
         <string>/PATH/TO/YOUR_WORKSPACE</string>
         <string>--port</string>
@@ -30,8 +30,8 @@
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/PATH/TO/YOUR_WORKSPACE/data/.ai/server.log</string>
+    <string>/PATH/TO/YOUR_WORKSPACE/数据/.ai/server.log</string>
     <key>StandardErrorPath</key>
-    <string>/PATH/TO/YOUR_WORKSPACE/data/.ai/server.err.log</string>
+    <string>/PATH/TO/YOUR_WORKSPACE/数据/.ai/server.err.log</string>
 </dict>
 </plist>

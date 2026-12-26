@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Unified local + Git-friendly permanent metrics storage for AI自媒体/数据与复盘.
+Unified local + Git-friendly permanent metrics storage inside workbench.db (SQLite WAL).
 
 Design:
-- Local SQLite (`metrics.db`, WAL mode, Git-ignored): fast millisecond queries for
+- Local SQLite (`workbench.db`, WAL mode, Git-ignored): fast millisecond queries for
   unlimited multi-year daily totals, account summaries, per-video daily series,
   and frozen post-7d terminal records. Deterministically rebuildable at any time.
 - Git-tracked durable truth files:
@@ -1251,7 +1251,7 @@ def persist_daily_run(
 
 
 def rebuild_db(mdir: Path, compress_raw: bool = False, slim_analyses: bool = False) -> Dict[str, Any]:
-    """Rebuild `metrics.db` (and optionally convert legacy `.json` snapshots to `.json.gz`) from truth files."""
+    """Rebuild metrics tables inside `workbench.db` (preserving content tables wb_items/wb_kv)."""
     snap_dir = mdir / "snapshots"
     reg_path = mdir / "video_registry.json"
     registry = load_json_auto(reg_path) if reg_path.is_file() else None
@@ -1448,7 +1448,7 @@ def verify_storage(mdir: Path, conn: Optional[sqlite3.Connection] = None) -> Dic
 if __name__ == "__main__":
     import argparse
 
-    ap = argparse.ArgumentParser(description="Manage AI自媒体 metrics.db and compressed snapshots.")
+    ap = argparse.ArgumentParser(description="Manage unified workbench.db metrics tables and compressed snapshots.")
     ap.add_argument("action", choices=["rebuild", "verify", "history", "fans-net"])
     ap.add_argument("--dir", default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument("--compress-raw", action="store_true")

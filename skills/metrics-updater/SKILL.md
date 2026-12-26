@@ -12,7 +12,7 @@ metadata:
 ## 前置条件
 
 - **macOS + `ego lite`（`ego-browser`）**：已在浏览器指定 Profile 中登录对应创作者后台。
-- 若未使用 `ego lite` 或处于非 macOS 环境，请跳过自动采集，直接用 `数据与复盘/` 快照或手动台账回填。
+- 若未使用 `ego lite` 或处于非 macOS 环境，请跳过自动采集，直接用 `数据/` 快照或手动台账回填。
 
 ## 一、先分场景
 
@@ -25,9 +25,9 @@ metadata:
 
 ```bash
 /bin/bash <REPO_ROOT>/collectors/update_metrics.sh \
-  --data-dir <WORKSPACE>/数据与复盘 \
+  --data-dir <WORKSPACE>/数据 \
   --project-dir <WORKSPACE> \
-  --workbench-data-dir <WORKSPACE>/data \
+  --workbench-data-dir <WORKSPACE>/数据 \
   --prediction-script <REPO_ROOT>/app/prediction.py \
   --mode full
 ```
@@ -41,7 +41,7 @@ metadata:
 
 ## 三、写后核验与简报口径
 
-1. 检查 `<WORKSPACE>/数据与复盘/snapshots/<YYYY-MM-DD>.json.gz` 与 `metrics.db` 中各平台状态是否完整，避免偶发空数据污染。
+1. 检查 `<WORKSPACE>/数据/snapshots/<YYYY-MM-DD>.json.gz` 与统一数据库 `workbench.db` 中各平台状态是否完整，避免偶发空数据污染。
 2. 确认 `实验批台账.md` 与 `当前生产指令.md` 已刷新。
 3. 简报优先汇报**较上次/较前日变化**、异常/掉登录提示与下一步观察节点；没有变化的指标合并略写。
 

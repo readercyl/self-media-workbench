@@ -193,6 +193,13 @@ function openSetupWizard(step = 1) {
           <option value="workbuddy" ${(wbSetup.builder === 'workbuddy') ? 'selected' : ''}>WorkBuddy</option>
         </select>
       </label>
+      <div id="wizOaiBox" class="wb-oai-box" style="display:${wbSetup.builder === 'openai_compat' ? 'flex' : 'none'}">
+        <label class="wb-field"><span>接口地址（Base URL）</span><input id="wizOaiUrl" class="wb-input" value="${h(wbSetup.openai_base_url || '')}" placeholder="https://api.deepseek.com/v1"></label>
+        <div class="wb-form-row2">
+          <label class="wb-field"><span>模型名称</span><input id="wizOaiModel" class="wb-input" value="${h(wbSetup.openai_model || '')}" placeholder="deepseek-chat"></label>
+          <label class="wb-field"><span>API Key</span><input id="wizOaiKey" class="wb-input" type="password" autocomplete="off" placeholder="${h(wbSetup.has_openai_key ? '已配置（留空保持不变）' : 'sk-...')}"></label>
+        </div>
+      </div>
     </div>
   ` : `
     <div class="wb-feat-grid">
@@ -220,6 +227,10 @@ function openSetupWizard(step = 1) {
       wbSetup.direction = ($('wizDirection')?.value || '').trim();
     } else if (s === 2) {
       wbSetup.builder = $('wizBuilder')?.value || 'none';
+      wbSetup.openai_base_url = ($('wizOaiUrl')?.value || '').trim();
+      wbSetup.openai_model = ($('wizOaiModel')?.value || '').trim();
+      const wizKey = ($('wizOaiKey')?.value || '').trim();
+      if (wizKey) wbSetup._pendingOpenaiKey = wizKey;
     } else if (s === 3) {
       wbSetup.features = {
         ...wbSetup.features,
@@ -232,20 +243,30 @@ function openSetupWizard(step = 1) {
     }
   };
   $('wizCloseBtn')?.addEventListener('click', () => dlg.close());
+  $('wizBuilder')?.addEventListener('change', () => {
+    const b = $('wizOaiBox');
+    if (b) b.style.display = $('wizBuilder')?.value === 'openai_compat' ? 'flex' : 'none';
+  });
   $('wizPrevBtn')?.addEventListener('click', () => { captureStep(); openSetupWizard(s - 1); });
   $('wizNextBtn')?.addEventListener('click', () => { captureStep(); openSetupWizard(s + 1); });
   $('wizFinishBtn')?.addEventListener('click', async () => {
     captureStep();
     try {
-      const res = await post('/api/setup/complete', {
+      const wizPayload = {
         workspace: wbSetup.bound_workspace || wbSetup.workspace || '',
         brand_name: wbSetup.brand_name,
         brand_sub: wbSetup.brand_sub,
         account_name: wbSetup.account_name,
         direction: wbSetup.direction,
         builder: wbSetup.builder,
+        openai_base_url: wbSetup.openai_base_url || '',
+        openai_model: wbSetup.openai_model || '',
         features: wbSetup.features,
-      });
+      };
+      if (wbSetup._pendingOpenaiKey) wizPayload.openai_api_key = wbSetup._pendingOpenaiKey;
+      const res = await post('/api/setup/complete', wizPayload);
+      delete wbSetup._pendingOpenaiKey;
+      wbSetup.has_openai_key = Boolean(res?.has_openai_key ?? wbSetup.has_openai_key);
       wbSetup.setup_completed = true;
       if ($('brandLogo')) $('brandLogo').textContent = wbSetup.brand_name;
       if ($('brandSub')) $('brandSub').textContent = wbSetup.brand_sub;
@@ -4797,7 +4818,7 @@ function showPredModelModal() {
       const all5 = predData.public_pretrain.all_111_meta_5fold || {};
       const refGrade = rho => rho >= 0.25 ? '较有参考' : (rho >= 0.12 ? '有点参考' : '参考较弱');
       return `<div class="pred-m-sec">
-        <div class="pred-m-sh"><b>从对标库学到了什么</b><span>${pc.total_public ?? 0} 条封面 · ${pc.qingcheng_ai_with_video ?? 0} 条视频 · ${pc.transcripts_ok ?? 0} 条摘要</span></div>
+        <div class="pred-m-sh"><b>从对标库学到了什么</b><span>${pc.total_public ?? 0} 条封面 · ${pc.primary_scope_with_video ?? 0} 条视频 · ${pc.transcripts_ok ?? 0} 条摘要</span></div>
         <div class="pred-m-grid">
           <div class="pred-m-cell"><span>收藏规律</span><b class="num">${refGrade(all5.save_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.save_like_ratio?.n ?? 0} 条</small></div>
           <div class="pred-m-cell"><span>转发规律</span><b class="num">${refGrade(all5.share_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.share_like_ratio?.n ?? 0} 条</small></div>

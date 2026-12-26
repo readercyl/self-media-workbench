@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI entry for 自媒体工作台 (pure JSON single-source-of-truth storage)."""
+"""CLI entry for SelfMediaWorkbench (unified workbench.db + JSON backup mirror)."""
 import argparse
 import json
 import re
@@ -72,7 +72,7 @@ def main():
     parser.add_argument("--root", required=True, help="工作台项目文件夹，或数据目录")
     parser.add_argument("--builder", choices=("codex", "codebuddy", "workbuddy", "openai_compat", "none"))
     parser.add_argument("--data-root", help="沿用已有数据目录")
-    parser.add_argument("--workspace", help="业务工作区目录（含 生产中/、已发布/、数据与复盘/）")
+    parser.add_argument("--workspace", help="业务工作区目录（含 生产中/、已发布/、数据/）")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--id", help="素材或账号的编号（如 BM-122 / CR-029）或原始 ID")
     parser.add_argument("--download", action="store_true", help="与 lookup 配合：自动下载对标原视频与封面")

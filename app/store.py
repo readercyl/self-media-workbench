@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal single-source-of-truth pure JSON storage for 自媒体工作台."""
+"""Unified SQLite (workbench.db) + readable JSON mirror storage for SelfMediaWorkbench."""
 import contextlib
 import copy
 import datetime

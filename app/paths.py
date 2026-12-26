@@ -4,7 +4,7 @@
 Supports two layouts cleanly without hardcoding user home directories:
 1. Decoupled layout (recommended): code lives in this repo, user data & business
    workspace live elsewhere via --data-root / --workspace (or env vars).
-2. Local single-folder layout: ./workspace/{data,生产中,已发布,数据与复盘}.
+2. Local single-folder layout: ./workspace/{生产中,已发布,数据}.
 """
 import os
 import shutil

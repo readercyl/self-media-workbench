@@ -1692,10 +1692,10 @@ const _buildFailRows = typeof buildFailureLogRows === "function"
 
 for (const [pk, pv] of Object.entries(snapshot.platforms)) {
   if (!shouldRun(pk) || !pv) continue;
-  const prevOk = (existingSnap && existingSnap.platforms && existingSnap.platforms[pk] && existingSnap.platforms[pk].status === "ok")
-    ? existingSnap.platforms[pk]
+  const prevOk = (existingToday && existingToday.platforms && existingToday.platforms[pk] && existingToday.platforms[pk].status === "ok")
+    ? existingToday.platforms[pk]
     : null;
-  const prevAt = (existingSnap && existingSnap.collected_at) || "";
+  const prevAt = (existingToday && existingToday.collected_at) || "";
   snapshot.platforms[pk] = _applyContract(pk, pv, prevOk, snapshot.mode, prevAt);
 }
 

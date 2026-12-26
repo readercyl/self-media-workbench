@@ -33,7 +33,7 @@ from store import DEFAULT_PROMPT, Store
 
 
 def _load_history_series(project_dir: Path, days: int = 30) -> list:
-    return metrics.load_history_series(project_dir / "自媒体工作台" / "data", days=days)
+    return metrics.load_history_series(metrics.metrics_dir(project_dir), days=days)
 
 
 _EVENT_LOG_LOCK = threading.Lock()

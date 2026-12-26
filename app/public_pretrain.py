@@ -363,11 +363,11 @@ def train_public_priors(data_root: Path) -> Dict[str, Any]:
         "generated_at": prediction.now_iso(),
         "counts": {
             "total_public": len(all_docs),
-            "qingcheng_ai_total": len(ai_docs),
-            "qingcheng_ai_with_video": len(ai_video_docs),
+            "primary_scope_total": len(ai_docs),
+            "primary_scope_with_video": len(ai_video_docs),
             "transcripts_ok": sum(1 for d in ai_docs if d.get("transcript_status") == "ok"),
         },
-        "qingcheng_ai_5fold": ai_results,
+        "primary_scope_5fold": ai_results,
         "all_111_meta_5fold": all_results,
         "note": "仅作内容相对强弱/收藏率/转发率/评论率预训练，因样本多为高赞爆款（幸存者偏差），不可直接替代小号绝对播放基准",
     }
@@ -391,7 +391,7 @@ if __name__ == "__main__":
     if mode in ("train", "all"):
         res_p = train_public_priors(root)
         print("[public_priors summary]", json.dumps(res_p["counts"], ensure_ascii=False), flush=True)
-        for k, v in res_p["qingcheng_ai_5fold"].items():
+        for k, v in res_p["primary_scope_5fold"].items():
             print(f"  AI-5fold {k:18s}: n={v['n']} rho={v['spearman_rho']} mae={v['mae']}", flush=True)
         for k, v in res_p["all_111_meta_5fold"].items():
             print(f"  ALL111   {k:18s}: n={v['n']} rho={v['spearman_rho']} mae={v['mae']}", flush=True)

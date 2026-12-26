@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SRC="$SCRIPT_DIR/WxConsentHelper.swift"
-APP_DIR="${1:-$PROJECT_DIR/自媒体工作台/data/.ai/WxConsentHelper.app}"
+APP_DIR="${1:-$PROJECT_DIR/数据/.ai/WxConsentHelper.app}"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 BIN="$MACOS/WxConsentHelper"
@@ -23,7 +23,7 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key>
   <string>WxConsentHelper</string>
   <key>CFBundleIdentifier</key>
-  <string>com.qingcheng.wx-consent-helper</string>
+  <string>com.selfmediaworkbench.wx-consent-helper</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

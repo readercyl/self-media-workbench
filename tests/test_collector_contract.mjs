@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   applyPlatformContract,
   buildFailureLogRows,
   validatePlatformContract,
 } from "../collectors/collector_contract.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+test("collect_metrics.mjs does not reference undefined existingSnap", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "collectors", "collect_metrics.mjs"), "utf8");
+  assert.equal(/\bexistingSnap\b/.test(src), false, "existingSnap must be existingToday");
+  assert.equal(/\bexistingToday\b/.test(src), true);
+});
 
 test("douyin completeness catches works_manage count race", () => {
   const pv = {

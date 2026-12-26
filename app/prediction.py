@@ -1651,9 +1651,8 @@ def auto_calibrate_from_metrics(data_root: Path) -> Dict[str, Any]:
 
     actuals_all = load_actuals_by_video(data_root, target_hours=72.0)
     if not actuals_all:
-        return {"status": "skipped", "reason": "no actuals in metrics.db"}
-
-    # Ensure every mature video in metrics.db has content-only features extracted
+        return {"status": "skipped", "reason": "no actuals in workbench.db"}
+    # Ensure every mature video in workbench.db has content-only features extracted
     newly_featured: List[str] = []
     for vid, acts in sorted(actuals_all.items(), key=lambda kv: _video_num(kv[0])):
         if any((acts.get(p) or {}).get("mature_72h") for p in PLATFORMS) and vid not in feat_store:
@@ -1902,7 +1901,7 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="内容预测与自动校准 CLI")
     ap.add_argument("action", choices=("calibrate", "retrain", "predict"))
-    ap.add_argument("--root", required=True, help="自媒体工作台/data 目录")
+    ap.add_argument("--root", required=True, help="统一数据目录（如 <workspace>/数据）")
     ap.add_argument("--video-id", default="", help="视频编号（如 视频11）")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--refresh-prospective", action="store_true")
