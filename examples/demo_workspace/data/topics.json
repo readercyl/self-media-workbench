@@ -1,0 +1,11 @@
+[
+  {
+    "id": "topic:demo1",
+    "title": "把重复的选题整理动作压成一条本地工作流",
+    "references": ["demo:bm1"],
+    "decision": "pending",
+    "account_scope": "主账号",
+    "created_at": "2026-12-24 10:10:00",
+    "source": "demo"
+  }
+]

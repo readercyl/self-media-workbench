@@ -12,10 +12,10 @@ venv/
 .vscode/
 
 # Runtime workspaces & user data
-workspace/
-workspace-demo/
-data/
-.workbench.json
+/workspace/
+/workspace-demo/
+/data/
+/.workbench.json
 *.sqlite3*
 *.db
 *.db-shm

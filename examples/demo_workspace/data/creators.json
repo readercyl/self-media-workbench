@@ -1,0 +1,14 @@
+[
+  {
+    "id": "demo:cr1",
+    "ref_code": "CR-001",
+    "name": "示例博主A",
+    "account_scope": "主账号",
+    "platform_uid": "demo-uid-001",
+    "group": "AI 工具 / AI 教程",
+    "bio": "专注效率工作流与工具实测（演示账号数据）",
+    "followers": 18500,
+    "following": 120,
+    "likes_collects": 96000
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "demo:bm1",
+    "ref_code": "BM-001",
+    "title": "3 分钟搭好你的每周选题流水线（示例素材）",
+    "author": "示例博主A",
+    "url": "https://example.com/demo/bm1",
+    "account_scope": "主账号",
+    "source": "demo",
+    "published_at": "2026-12-20",
+    "collected_at": "2026-12-24 10:00:00",
+    "duration_sec": 68,
+    "metrics": { "likes": 3200, "collects": 2100, "comments": 148, "shares": 420 },
+    "source_content": "这是一条用于演示对标库布局与选题入池流程的脱敏样本。你可以清空后导入自己的真实数据，或配合 RedClipper 一键入库。"
+  },
+  {
+    "id": "demo:bm2",
+    "ref_code": "BM-002",
+    "title": "为什么大多数人的开头 2 秒留不住人（示例素材）",
+    "author": "示例博主B",
+    "url": "https://example.com/demo/bm2",
+    "account_scope": "副账号",
+    "source": "demo",
+    "published_at": "2026-12-22",
+    "collected_at": "2026-12-24 10:05:00",
+    "duration_sec": 52,
+    "metrics": { "likes": 5400, "collects": 3900, "comments": 312, "shares": 860 },
+    "source_content": "演示样本：对比「直接抛结果」与「铺垫背景」两种开头结构在 2 秒跳出率上的差异。"
+  }
+]
