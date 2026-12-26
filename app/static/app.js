@@ -170,42 +170,50 @@ function openSetupWizard(step = 1) {
   const s = Math.max(1, Math.min(3, step));
   const f = wbSetup.features || {};
   const bodyHtml = s === 1 ? `
-    <div class="field-stack">
-      <label class="field-label">品牌简称（顶栏 Logo）<input id="wizBrandName" class="input" value="${h(wbSetup.brand_name || '自媒体')}" placeholder="例如：我的频道"></label>
-      <label class="field-label">副标题<input id="wizBrandSub" class="input" value="${h(wbSetup.brand_sub || '工作台')}" placeholder="例如：内容工厂"></label>
-      <label class="field-label">主账号名称<input id="wizAccountName" class="input" value="${h(wbSetup.account_name || '')}" placeholder="例如：小红书主号"></label>
-      <label class="field-label">账号方向 / 受众<textarea id="wizDirection" class="input" rows="3" placeholder="简单描述你做什么内容、给谁看">${h(wbSetup.direction || '')}</textarea></label>
+    <div class="wb-form-stack">
+      <div class="wb-sec-title">目录确认</div>
+      <div class="wb-field"><span>代码目录</span><div class="wb-readonly">${h(wbSetup.repo_root || '—')}</div></div>
+      <label class="wb-field"><span>绑定工作目录</span><input id="wizWorkspace" class="wb-input" value="${h(wbSetup.bound_workspace || wbSetup.workspace || '')}"></label>
+      <div class="wb-sec-title">账号与品牌</div>
+      <div class="wb-form-row2">
+        <label class="wb-field"><span>品牌简称</span><input id="wizBrandName" class="wb-input" value="${h(wbSetup.brand_name || '自媒体')}"></label>
+        <label class="wb-field"><span>副标题</span><input id="wizBrandSub" class="wb-input" value="${h(wbSetup.brand_sub || '工作台')}"></label>
+      </div>
+      <label class="wb-field"><span>主账号名称</span><input id="wizAccountName" class="wb-input" value="${h(wbSetup.account_name || '')}"></label>
+      <label class="wb-field"><span>账号方向</span><textarea id="wizDirection" class="wb-textarea" rows="2">${h(wbSetup.direction || '')}</textarea></label>
     </div>
   ` : s === 2 ? `
-    <div class="field-stack">
-      <label class="field-label">选择 AI 引擎
-        <select id="wizBuilder" class="input">
-          <option value="none" ${(wbSetup.builder === 'none') ? 'selected' : ''}>离线规则模式（零配置立即可用）</option>
-          <option value="openai_compat" ${(wbSetup.builder === 'openai_compat') ? 'selected' : ''}>OpenAI 兼容 API（DeepSeek / Ollama / OpenAI）</option>
-          <option value="codebuddy" ${(wbSetup.builder === 'codebuddy') ? 'selected' : ''}>CodeBuddy CLI（本机已登录）</option>
-          <option value="codex" ${(wbSetup.builder === 'codex') ? 'selected' : ''}>Codex CLI（本机已登录）</option>
-          <option value="workbuddy" ${(wbSetup.builder === 'workbuddy') ? 'selected' : ''}>WorkBuddy（本机已安装）</option>
+    <div class="wb-form-stack">
+      <label class="wb-field"><span>AI 引擎</span>
+        <select id="wizBuilder" class="wb-select">
+          <option value="none" ${(wbSetup.builder === 'none') ? 'selected' : ''}>离线规则模式</option>
+          <option value="openai_compat" ${(wbSetup.builder === 'openai_compat') ? 'selected' : ''}>OpenAI 兼容 API</option>
+          <option value="codebuddy" ${(wbSetup.builder === 'codebuddy') ? 'selected' : ''}>CodeBuddy CLI</option>
+          <option value="codex" ${(wbSetup.builder === 'codex') ? 'selected' : ''}>Codex CLI</option>
+          <option value="workbuddy" ${(wbSetup.builder === 'workbuddy') ? 'selected' : ''}>WorkBuddy</option>
         </select>
       </label>
     </div>
   ` : `
-    <div class="field-stack">
-      <label><input type="checkbox" id="wizFeatSponsor" ${f.sponsor ? 'checked' : ''}> 商单引擎（Brief 拆解 / 报价 / 结案战报）</label>
-      <label><input type="checkbox" id="wizFeatExtra" ${f.extra_platforms ? 'checked' : ''}> 预留海外平台占位列（X / YouTube）</label>
-      <label><input type="checkbox" id="wizFeatGetnote" ${f.getnote ? 'checked' : ''}> Get笔记逐字稿适配器</label>
-      <label><input type="checkbox" id="wizFeatFeishu" ${f.feishu ? 'checked' : ''}> 飞书素材拉取适配器</label>
+    <div class="wb-feat-grid">
+      <label class="wb-feat-card"><span>商单引擎</span><input type="checkbox" id="wizFeatSponsor" ${f.sponsor ? 'checked' : ''}></label>
+      <label class="wb-feat-card"><span>海外占位（X / YouTube）</span><input type="checkbox" id="wizFeatExtra" ${f.extra_platforms ? 'checked' : ''}></label>
+      <label class="wb-feat-card"><span>Get笔记逐字稿</span><input type="checkbox" id="wizFeatGetnote" ${f.getnote ? 'checked' : ''}></label>
+      <label class="wb-feat-card"><span>飞书素材拉取</span><input type="checkbox" id="wizFeatFeishu" ${f.feishu ? 'checked' : ''}></label>
     </div>
   `;
   dlg.innerHTML = `<div class="modal-box">
-    <div class="modal-head"><h3>首次配置向导（${s}/3）</h3><button type="button" class="icon-btn" id="wizCloseBtn">×</button></div>
-    <div class="modal-body">${bodyHtml}</div>
+    <div class="modal-head"><h3>首次配置向导（${s}/3）</h3><button type="button" class="btn btn-sm" id="wizCloseBtn">关闭</button></div>
+    <div class="settings-body">${bodyHtml}</div>
     <div class="modal-foot">
-      ${s > 1 ? '<button type="button" class="btn" id="wizPrevBtn">上一步</button>' : ''}
-      ${s < 3 ? '<button type="button" class="btn primary" id="wizNextBtn">下一步</button>' : '<button type="button" class="btn primary" id="wizFinishBtn">完成并进入工作台</button>'}
+      ${s > 1 ? '<button type="button" class="btn btn-sm" id="wizPrevBtn">上一步</button>' : ''}
+      <div style="flex:1"></div>
+      ${s < 3 ? '<button type="button" class="btn btn-sm primary" id="wizNextBtn">下一步</button>' : '<button type="button" class="btn btn-sm primary" id="wizFinishBtn">完成并进入工作台</button>'}
     </div>
   </div>`;
   const captureStep = () => {
     if (s === 1) {
+      wbSetup.bound_workspace = ($('wizWorkspace')?.value || '').trim() || wbSetup.workspace || '';
       wbSetup.brand_name = ($('wizBrandName')?.value || '').trim() || '自媒体';
       wbSetup.brand_sub = ($('wizBrandSub')?.value || '').trim() || '工作台';
       wbSetup.account_name = ($('wizAccountName')?.value || '').trim();
@@ -229,7 +237,8 @@ function openSetupWizard(step = 1) {
   $('wizFinishBtn')?.addEventListener('click', async () => {
     captureStep();
     try {
-      await post('/api/setup/complete', {
+      const res = await post('/api/setup/complete', {
+        workspace: wbSetup.bound_workspace || wbSetup.workspace || '',
         brand_name: wbSetup.brand_name,
         brand_sub: wbSetup.brand_sub,
         account_name: wbSetup.account_name,
@@ -242,7 +251,7 @@ function openSetupWizard(step = 1) {
       if ($('brandSub')) $('brandSub').textContent = wbSetup.brand_sub;
       document.title = `${wbSetup.brand_name} · ${wbSetup.brand_sub}`;
       dlg.close();
-      toast('配置已保存');
+      toast(res?.workspace_changed ? '配置已保存（新工作目录需重启生效）' : '配置已保存');
       await loadState({ force: true });
     } catch (err) {
       toast(err.message || '保存失败');
@@ -1008,15 +1017,23 @@ function buildGeneralSettingsTabHtml() {
   return `
     ${buildSettingsModalHeader()}
     <div class="settings-body">
-      <div class="field-stack">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <label class="field-label">品牌简称<input id="setBrandName" class="input" value="${h(wbSetup.brand_name || '')}"></label>
-          <label class="field-label">副标题<input id="setBrandSub" class="input" value="${h(wbSetup.brand_sub || '')}"></label>
+      <div class="wb-form-stack">
+        <div class="wb-sec-title">目录位置</div>
+        <div class="wb-field"><span>代码目录</span><div class="wb-readonly">${h(wbSetup.repo_root || '—')}</div></div>
+        <label class="wb-field"><span>绑定工作目录</span><input id="setWorkspace" class="wb-input" value="${h(wbSetup.bound_workspace || wbSetup.workspace || '')}"></label>
+        <div class="wb-field"><span>数据目录 / 数据库</span><div class="wb-readonly">${h(wbSetup.db_path || wbSetup.data_root || '—')}</div></div>
+
+        <div class="wb-sec-title">品牌与账号</div>
+        <div class="wb-form-row2">
+          <label class="wb-field"><span>品牌简称</span><input id="setBrandName" class="wb-input" value="${h(wbSetup.brand_name || '')}"></label>
+          <label class="wb-field"><span>副标题</span><input id="setBrandSub" class="wb-input" value="${h(wbSetup.brand_sub || '')}"></label>
         </div>
-        <label class="field-label">主账号名称<input id="setAccountName" class="input" value="${h(wbSetup.account_name || '')}"></label>
-        <label class="field-label">账号方向<textarea id="setDirection" class="input" rows="2">${h(wbSetup.direction || '')}</textarea></label>
-        <label class="field-label">AI 引擎
-          <select id="setBuilder" class="input">
+        <label class="wb-field"><span>主账号名称</span><input id="setAccountName" class="wb-input" value="${h(wbSetup.account_name || '')}"></label>
+        <label class="wb-field"><span>账号方向</span><textarea id="setDirection" class="wb-textarea" rows="3">${h(wbSetup.direction || '')}</textarea></label>
+
+        <div class="wb-sec-title">AI 引擎</div>
+        <label class="wb-field"><span>当前引擎</span>
+          <select id="setBuilder" class="wb-select">
             <option value="none" ${b === 'none' ? 'selected' : ''}>离线规则模式</option>
             <option value="openai_compat" ${b === 'openai_compat' ? 'selected' : ''}>OpenAI 兼容 API</option>
             <option value="codebuddy" ${b === 'codebuddy' ? 'selected' : ''}>CodeBuddy CLI</option>
@@ -1024,18 +1041,20 @@ function buildGeneralSettingsTabHtml() {
             <option value="workbuddy" ${b === 'workbuddy' ? 'selected' : ''}>WorkBuddy</option>
           </select>
         </label>
-        <div id="setOaiBox" style="display:${showOai ? 'grid' : 'none'};gap:8px">
-          <label class="field-label">接口地址（Base URL）<input id="setOaiUrl" class="input" value="${h(wbSetup.openai_base_url || '')}" placeholder="https://api.deepseek.com/v1"></label>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <label class="field-label">模型名称<input id="setOaiModel" class="input" value="${h(wbSetup.openai_model || '')}" placeholder="deepseek-chat"></label>
-            <label class="field-label">API Key<input id="setOaiKey" class="input" type="password" autocomplete="off" placeholder="${h(keyPh)}"></label>
+        <div id="setOaiBox" class="wb-oai-box" style="display:${showOai ? 'flex' : 'none'}">
+          <label class="wb-field"><span>接口地址（Base URL）</span><input id="setOaiUrl" class="wb-input" value="${h(wbSetup.openai_base_url || '')}" placeholder="https://api.deepseek.com/v1"></label>
+          <div class="wb-form-row2">
+            <label class="wb-field"><span>模型名称</span><input id="setOaiModel" class="wb-input" value="${h(wbSetup.openai_model || '')}" placeholder="deepseek-chat"></label>
+            <label class="wb-field"><span>API Key</span><input id="setOaiKey" class="wb-input" type="password" autocomplete="off" placeholder="${h(keyPh)}"></label>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:4px">
-          <label><input type="checkbox" id="setFeatSponsor" ${f.sponsor ? 'checked' : ''}> 商单引擎</label>
-          <label><input type="checkbox" id="setFeatExtra" ${f.extra_platforms ? 'checked' : ''}> 海外占位（X / YouTube）</label>
-          <label><input type="checkbox" id="setFeatGetnote" ${f.getnote ? 'checked' : ''}> Get笔记逐字稿</label>
-          <label><input type="checkbox" id="setFeatFeishu" ${f.feishu ? 'checked' : ''}> 飞书素材拉取</label>
+
+        <div class="wb-sec-title">可选模块</div>
+        <div class="wb-feat-grid">
+          <label class="wb-feat-card"><span>商单引擎</span><input type="checkbox" id="setFeatSponsor" ${f.sponsor ? 'checked' : ''}></label>
+          <label class="wb-feat-card"><span>海外占位（X / YouTube）</span><input type="checkbox" id="setFeatExtra" ${f.extra_platforms ? 'checked' : ''}></label>
+          <label class="wb-feat-card"><span>Get笔记逐字稿</span><input type="checkbox" id="setFeatGetnote" ${f.getnote ? 'checked' : ''}></label>
+          <label class="wb-feat-card"><span>飞书素材拉取</span><input type="checkbox" id="setFeatFeishu" ${f.feishu ? 'checked' : ''}></label>
         </div>
       </div>
     </div>
@@ -1052,7 +1071,7 @@ function bindGeneralSettingsEvents() {
   const box = $('setOaiBox');
   if (sel && box) {
     sel.addEventListener('change', () => {
-      box.style.display = sel.value === 'openai_compat' ? 'grid' : 'none';
+      box.style.display = sel.value === 'openai_compat' ? 'flex' : 'none';
     });
   }
 }
@@ -9294,6 +9313,7 @@ document.addEventListener('click', async e => {
         return openSetupWizard(1);
       case 'save-general-settings': {
         const payload = {
+          workspace: ($('setWorkspace')?.value || '').trim(),
           brand_name: ($('setBrandName')?.value || '').trim() || '自媒体',
           brand_sub: ($('setBrandSub')?.value || '').trim() || '工作台',
           account_name: ($('setAccountName')?.value || '').trim(),
@@ -9316,6 +9336,7 @@ document.addEventListener('click', async e => {
         wbSetup = {
           ...wbSetup,
           ...payload,
+          bound_workspace: res?.bound_workspace || payload.workspace || wbSetup.workspace,
           has_openai_key: Boolean(res?.has_openai_key ?? wbSetup.has_openai_key),
           setup_completed: true,
         };
@@ -9324,7 +9345,7 @@ document.addEventListener('click', async e => {
         document.title = `${wbSetup.brand_name} · ${wbSetup.brand_sub}`;
         if (!wbSetup.features.sponsor && tab === 'sponsor') tab = 'overview';
         $('modal')?.close();
-        toast('设置已保存');
+        toast(res?.workspace_changed ? '设置已保存（新工作目录需重启生效）' : '设置已保存');
         await loadState({ force: true });
         return;
       }

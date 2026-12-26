@@ -435,8 +435,11 @@ def serve(root, port=0, builder=None, workspace=None):
                             "tikhub": False,
                             "feishu": False,
                         },
+                        "repo_root": str(paths.REPO_ROOT),
                         "workspace": str(proj_dir),
+                        "bound_workspace": str(cfg.get("bound_workspace") or proj_dir),
                         "data_root": str(root),
+                        "db_path": str(paths.unified_db_path(root)),
                     }, head_only=head_only)
                 finally:
                     st.close()
@@ -691,6 +694,15 @@ def serve(root, port=0, builder=None, workspace=None):
                             k: bool(payload["features"].get(k))
                             for k in ("sponsor", "extra_platforms", "getnote", "tikhub", "feishu")
                         }
+                    workspace_changed = False
+                    req_ws = str(payload.get("workspace") or payload.get("bound_workspace") or "").strip()
+                    if req_ws:
+                        ws_path = Path(req_ws).expanduser().resolve()
+                        if ws_path == paths.REPO_ROOT:
+                            raise ValueError("工作目录不能与代码仓库根目录相同，请选择独立的业务目录（如 ./workspace）")
+                        paths.ensure_workspace_dirs(ws_path)
+                        updates["bound_workspace"] = str(ws_path)
+                        workspace_changed = (ws_path != proj_dir)
                     updates["setup_completed"] = True
                     cfg = store.update_settings(updates)
                     if "openai_base_url" in updates:
@@ -723,6 +735,12 @@ def serve(root, port=0, builder=None, workspace=None):
                     return self.reply({
                         "ok": True,
                         "config": cfg,
+                        "repo_root": str(paths.REPO_ROOT),
+                        "workspace": str(proj_dir),
+                        "bound_workspace": str(cfg.get("bound_workspace") or proj_dir),
+                        "workspace_changed": workspace_changed,
+                        "data_root": str(root),
+                        "db_path": str(paths.unified_db_path(root)),
                         "has_openai_key": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
                         "ai_available": engines.availability(cfg.get("builder") or "none"),
                     })

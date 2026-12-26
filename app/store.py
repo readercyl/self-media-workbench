@@ -112,6 +112,7 @@ DEFAULT_SETTINGS = {
     "brand_name": "自媒体",
     "brand_sub": "工作台",
     "account_name": "",
+    "bound_workspace": "",
     "audience": "",
     "direction": "",
     "scopes": list(DEFAULT_SCOPES),
@@ -915,7 +916,7 @@ class Store:
         return {k: cfg.get(k, DEFAULT_SETTINGS[k]) for k in DEFAULT_SETTINGS}
 
     def configure(self, patch):
-        allowed = {"brand_name", "brand_sub", "account_name", "audience", "direction", "formats", "known_tools", "keywords", "accounts", "scopes", "features", "setup_completed", "git_sync_enabled", "min_likes", "max_calls", "tikhub_enabled", "builder", "openai_base_url", "openai_model"}
+        allowed = {"brand_name", "brand_sub", "account_name", "bound_workspace", "audience", "direction", "formats", "known_tools", "keywords", "accounts", "scopes", "features", "setup_completed", "git_sync_enabled", "min_likes", "max_calls", "tikhub_enabled", "builder", "openai_base_url", "openai_model"}
         if set(patch) - allowed:
             raise ValueError("配置包含不支持的字段；凭证请用专用配置命令保存")
         if "max_calls" in patch and (type(patch["max_calls"]) is not int or not 1 <= patch["max_calls"] <= 10):

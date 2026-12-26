@@ -111,15 +111,25 @@ def main() -> int:
         ensure_demo_workspace(ws)
         data_root = Path(args.data_root).expanduser().resolve() if args.data_root else (ws / "数据")
     else:
-        ws = Path(args.workspace).expanduser().resolve() if args.workspace else (REPO_ROOT / "workspace")
+        default_ws = REPO_ROOT / "workspace"
+        if args.workspace:
+            ws = Path(args.workspace).expanduser().resolve()
+        elif sys.stdin.isatty() and not args.no_open and not (default_ws / "数据" / "config.json").is_file() and not (default_ws / "数据" / "workbench.db").is_file():
+            print("\n== 目录确认 ==")
+            print(f"代码目录：{REPO_ROOT}")
+            raw_ws = input(f"工作目录（回车使用默认 {default_ws}）：").strip()
+            ws = Path(raw_ws).expanduser().resolve() if raw_ws else default_ws
+        else:
+            ws = default_ws
         data_root = Path(args.data_root).expanduser().resolve() if args.data_root else (ws / "数据")
         if not (data_root / "config.json").is_file() and not (data_root / "workbench.db").is_file():
             ensure_empty_workspace(ws, builder=args.builder or "none")
 
     url = f"http://127.0.0.1:{args.port}"
     print(f"\n启动中：{url}")
-    print(f"工作区：{ws}")
-    print(f"数据目录：{data_root}\n")
+    print(f"代码目录：{REPO_ROOT}")
+    print(f"工作目录：{ws}")
+    print(f"数据目录：{data_root}（统一数据库 workbench.db）\n")
 
     cmd = [
         sys.executable,
