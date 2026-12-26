@@ -196,14 +196,14 @@ function openSetupWizard(step = 1) {
       <label><input type="checkbox" id="wizFeatFeishu" ${f.feishu ? 'checked' : ''}> 飞书素材拉取适配器</label>
     </div>
   `;
-  dlg.innerHTML = `
+  dlg.innerHTML = `<div class="modal-box">
     <div class="modal-head"><h3>首次配置向导（${s}/3）</h3><button type="button" class="icon-btn" id="wizCloseBtn">×</button></div>
     <div class="modal-body">${bodyHtml}</div>
     <div class="modal-foot">
       ${s > 1 ? '<button type="button" class="btn" id="wizPrevBtn">上一步</button>' : ''}
       ${s < 3 ? '<button type="button" class="btn primary" id="wizNextBtn">下一步</button>' : '<button type="button" class="btn primary" id="wizFinishBtn">完成并进入工作台</button>'}
     </div>
-  `;
+  </div>`;
   const captureStep = () => {
     if (s === 1) {
       wbSetup.brand_name = ($('wizBrandName')?.value || '').trim() || '自媒体';
@@ -993,10 +993,68 @@ function buildSettingsModalHeader() {
   return `
     <div class="modal-head"><h3>工作台设置</h3><button type="button" class="btn btn-sm" data-action="close-modal">关闭</button></div>
     <div class="settings-tabs" role="tablist">
+      <button type="button" class="settings-tab ${settingsModalTab === 'general' ? 'active' : ''}" data-action="switch-settings-tab" data-settings-tab="general">通用与引擎</button>
       <button type="button" class="settings-tab ${settingsModalTab === 'platforms' ? 'active' : ''}" data-action="switch-settings-tab" data-settings-tab="platforms">大屏平台</button>
       <button type="button" class="settings-tab ${settingsModalTab === 'shortcuts' ? 'active' : ''}" data-action="switch-settings-tab" data-settings-tab="shortcuts">快捷键</button>
     </div>
   `;
+}
+
+function buildGeneralSettingsTabHtml() {
+  const f = wbSetup.features || {};
+  const b = wbSetup.builder || 'none';
+  const showOai = b === 'openai_compat';
+  const keyPh = wbSetup.has_openai_key ? '已配置（留空保持不变）' : 'sk-...';
+  return `
+    ${buildSettingsModalHeader()}
+    <div class="settings-body">
+      <div class="field-stack">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label class="field-label">品牌简称<input id="setBrandName" class="input" value="${h(wbSetup.brand_name || '')}"></label>
+          <label class="field-label">副标题<input id="setBrandSub" class="input" value="${h(wbSetup.brand_sub || '')}"></label>
+        </div>
+        <label class="field-label">主账号名称<input id="setAccountName" class="input" value="${h(wbSetup.account_name || '')}"></label>
+        <label class="field-label">账号方向<textarea id="setDirection" class="input" rows="2">${h(wbSetup.direction || '')}</textarea></label>
+        <label class="field-label">AI 引擎
+          <select id="setBuilder" class="input">
+            <option value="none" ${b === 'none' ? 'selected' : ''}>离线规则模式</option>
+            <option value="openai_compat" ${b === 'openai_compat' ? 'selected' : ''}>OpenAI 兼容 API</option>
+            <option value="codebuddy" ${b === 'codebuddy' ? 'selected' : ''}>CodeBuddy CLI</option>
+            <option value="codex" ${b === 'codex' ? 'selected' : ''}>Codex CLI</option>
+            <option value="workbuddy" ${b === 'workbuddy' ? 'selected' : ''}>WorkBuddy</option>
+          </select>
+        </label>
+        <div id="setOaiBox" style="display:${showOai ? 'grid' : 'none'};gap:8px">
+          <label class="field-label">接口地址（Base URL）<input id="setOaiUrl" class="input" value="${h(wbSetup.openai_base_url || '')}" placeholder="https://api.deepseek.com/v1"></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <label class="field-label">模型名称<input id="setOaiModel" class="input" value="${h(wbSetup.openai_model || '')}" placeholder="deepseek-chat"></label>
+            <label class="field-label">API Key<input id="setOaiKey" class="input" type="password" autocomplete="off" placeholder="${h(keyPh)}"></label>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:4px">
+          <label><input type="checkbox" id="setFeatSponsor" ${f.sponsor ? 'checked' : ''}> 商单引擎</label>
+          <label><input type="checkbox" id="setFeatExtra" ${f.extra_platforms ? 'checked' : ''}> 海外占位（X / YouTube）</label>
+          <label><input type="checkbox" id="setFeatGetnote" ${f.getnote ? 'checked' : ''}> Get笔记逐字稿</label>
+          <label><input type="checkbox" id="setFeatFeishu" ${f.feishu ? 'checked' : ''}> 飞书素材拉取</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-sm" data-action="reopen-setup-wizard">重开向导</button>
+      <div style="flex:1"></div>
+      <button type="button" class="btn btn-sm primary" data-action="save-general-settings">保存设置</button>
+    </div>
+  `;
+}
+
+function bindGeneralSettingsEvents() {
+  const sel = $('setBuilder');
+  const box = $('setOaiBox');
+  if (sel && box) {
+    sel.addEventListener('change', () => {
+      box.style.display = sel.value === 'openai_compat' ? 'grid' : 'none';
+    });
+  }
 }
 
 function buildOvPlatformsTabHtml() {
@@ -1050,16 +1108,19 @@ function bindOvPlatformsToggleEvents() {
 function renderSettingsModal() {
   const dlg = $('modal');
   if (!dlg) return;
-  const html = settingsModalTab === 'shortcuts' ? buildShortcutsModalHtml() : buildOvPlatformsTabHtml();
+  const html = settingsModalTab === 'general'
+    ? buildGeneralSettingsTabHtml()
+    : (settingsModalTab === 'shortcuts' ? buildShortcutsModalHtml() : buildOvPlatformsTabHtml());
   if (!dlg.open) {
     openModal(html);
   } else {
     dlg.innerHTML = `<div class="modal-box">${html}</div>`;
   }
   if (settingsModalTab === 'platforms') bindOvPlatformsToggleEvents();
+  if (settingsModalTab === 'general') bindGeneralSettingsEvents();
 }
 
-function openSettingsModal(tab = 'platforms') {
+function openSettingsModal(tab = 'general') {
   settingsModalTab = tab;
   shortcutDraft = {
     enabled: shortcutConfig.enabled !== false,
@@ -9221,13 +9282,51 @@ document.addEventListener('click', async e => {
       case 'open-schedule-modal':
         return showScheduleModal();
       case 'open-settings-modal':
-        return openSettingsModal('platforms');
+        return openSettingsModal('general');
       case 'switch-settings-tab': {
-        const target = btn.dataset.settingsTab === 'shortcuts' ? 'shortcuts' : 'platforms';
+        const target = ['general', 'platforms', 'shortcuts'].includes(btn.dataset.settingsTab) ? btn.dataset.settingsTab : 'general';
         if (target === settingsModalTab) return;
         settingsModalTab = target;
         recordingScId = '';
         return renderSettingsModal();
+      }
+      case 'reopen-setup-wizard':
+        return openSetupWizard(1);
+      case 'save-general-settings': {
+        const payload = {
+          brand_name: ($('setBrandName')?.value || '').trim() || '自媒体',
+          brand_sub: ($('setBrandSub')?.value || '').trim() || '工作台',
+          account_name: ($('setAccountName')?.value || '').trim(),
+          direction: ($('setDirection')?.value || '').trim(),
+          builder: $('setBuilder')?.value || 'none',
+          openai_base_url: ($('setOaiUrl')?.value || '').trim(),
+          openai_model: ($('setOaiModel')?.value || '').trim(),
+          features: {
+            ...wbSetup.features,
+            sponsor: Boolean($('setFeatSponsor')?.checked),
+            extra_platforms: Boolean($('setFeatExtra')?.checked),
+            getnote: Boolean($('setFeatGetnote')?.checked),
+            feishu: Boolean($('setFeatFeishu')?.checked),
+            tikhub: false,
+          },
+        };
+        const keyVal = ($('setOaiKey')?.value || '').trim();
+        if (keyVal) payload.openai_api_key = keyVal;
+        const res = await post('/api/setup/complete', payload);
+        wbSetup = {
+          ...wbSetup,
+          ...payload,
+          has_openai_key: Boolean(res?.has_openai_key ?? wbSetup.has_openai_key),
+          setup_completed: true,
+        };
+        if ($('brandLogo')) $('brandLogo').textContent = wbSetup.brand_name;
+        if ($('brandSub')) $('brandSub').textContent = wbSetup.brand_sub;
+        document.title = `${wbSetup.brand_name} · ${wbSetup.brand_sub}`;
+        if (!wbSetup.features.sponsor && tab === 'sponsor') tab = 'overview';
+        $('modal')?.close();
+        toast('设置已保存');
+        await loadState({ force: true });
+        return;
       }
       case 'open-platforms-modal':
         return openSettingsModal('platforms');

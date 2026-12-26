@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import mimetypes
+import os
 import re
 import secrets
 import sys
@@ -263,6 +264,27 @@ def serve(root, port=0, builder=None, workspace=None):
     store = Store(root, recover=True)
     if builder:
         store.update_settings({"builder": builder})
+    # Load optional local UI-saved API credentials (0600, inside .ai/, never committed)
+    _secrets_file = root / ".ai" / "secrets.json"
+    def _load_local_secrets():
+        if not _secrets_file.is_file():
+            return {}
+        try:
+            obj = json.loads(_secrets_file.read_text(encoding="utf-8"))
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+    def _apply_openai_env(cfg_obj, sec_obj):
+        bu = str(cfg_obj.get("openai_base_url") or "").strip()
+        md = str(cfg_obj.get("openai_model") or "").strip()
+        ak = str(sec_obj.get("openai_api_key") or "").strip()
+        if bu:
+            os.environ["OPENAI_BASE_URL"] = bu
+        if md:
+            os.environ["OPENAI_MODEL"] = md
+        if ak:
+            os.environ["OPENAI_API_KEY"] = ak
+    _apply_openai_env(store.settings(), _load_local_secrets())
     store.close()
     manager = Jobs(root)
     token = secrets.token_urlsafe(24)
@@ -385,6 +407,7 @@ def serve(root, port=0, builder=None, workspace=None):
                 try:
                     cfg = st.settings()
                     ai_info = engines.availability(cfg.get("builder") or "none")
+                    has_key = bool(os.environ.get("OPENAI_API_KEY", "").strip() or str(_load_local_secrets().get("openai_api_key") or "").strip())
                     return self.reply({
                         "setup_completed": bool(cfg.get("setup_completed", False)),
                         "brand_name": cfg.get("brand_name") or cfg.get("account_name") or "",
@@ -394,6 +417,9 @@ def serve(root, port=0, builder=None, workspace=None):
                         "direction": cfg.get("direction") or "",
                         "scopes": cfg.get("scopes") or ["主账号", "副账号"],
                         "builder": cfg.get("builder") or "none",
+                        "openai_base_url": str(cfg.get("openai_base_url") or os.environ.get("OPENAI_BASE_URL") or "").strip(),
+                        "openai_model": str(cfg.get("openai_model") or os.environ.get("OPENAI_MODEL") or "").strip(),
+                        "has_openai_key": has_key,
                         "ai_available": ai_info,
                         "features": cfg.get("features") or {
                             "sponsor": False,
@@ -650,7 +676,7 @@ def serve(root, port=0, builder=None, workspace=None):
                 settings = store.settings()
                 if route_path == "/api/setup/complete":
                     updates = {}
-                    for k in ("brand_name", "account_name", "audience", "direction", "builder"):
+                    for k in ("brand_name", "brand_sub", "account_name", "audience", "direction", "builder", "openai_base_url", "openai_model"):
                         if k in payload and isinstance(payload[k], str):
                             updates[k] = payload[k].strip()
                     if "features" in payload and isinstance(payload["features"], dict):
@@ -660,7 +686,39 @@ def serve(root, port=0, builder=None, workspace=None):
                         }
                     updates["setup_completed"] = True
                     cfg = store.update_settings(updates)
-                    return self.reply({"ok": True, "config": cfg})
+                    if "openai_base_url" in updates:
+                        if updates["openai_base_url"]:
+                            os.environ["OPENAI_BASE_URL"] = updates["openai_base_url"]
+                        else:
+                            os.environ.pop("OPENAI_BASE_URL", None)
+                    if "openai_model" in updates:
+                        if updates["openai_model"]:
+                            os.environ["OPENAI_MODEL"] = updates["openai_model"]
+                        else:
+                            os.environ.pop("OPENAI_MODEL", None)
+                    sec = _load_local_secrets()
+                    sec_dirty = False
+                    if payload.get("clear_openai_key"):
+                        sec.pop("openai_api_key", None)
+                        os.environ.pop("OPENAI_API_KEY", None)
+                        sec_dirty = True
+                    elif isinstance(payload.get("openai_api_key"), str) and payload["openai_api_key"].strip():
+                        sec["openai_api_key"] = payload["openai_api_key"].strip()
+                        os.environ["OPENAI_API_KEY"] = sec["openai_api_key"]
+                        sec_dirty = True
+                    if sec_dirty:
+                        _secrets_file.parent.mkdir(parents=True, exist_ok=True)
+                        atomic_json(_secrets_file, sec)
+                        try:
+                            os.chmod(_secrets_file, 0o600)
+                        except OSError:
+                            pass
+                    return self.reply({
+                        "ok": True,
+                        "config": cfg,
+                        "has_openai_key": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
+                        "ai_available": engines.availability(cfg.get("builder") or "none"),
+                    })
                 if route_path == "/api/classify/scope":
                     text = str(payload.get("text") or "")
                     mode = str(payload.get("mode") or "local").strip().lower()
