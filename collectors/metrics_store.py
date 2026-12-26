@@ -252,7 +252,7 @@ def slim_analysis_copy(analysis: Dict[str, Any]) -> Tuple[Dict[str, Any], List[D
 
 
 def db_path_for(mdir: Path) -> Path:
-    return mdir / "metrics.db"
+    return mdir / "workbench.db"
 
 
 def open_db_ro(db_path: Path) -> sqlite3.Connection:
@@ -1254,9 +1254,12 @@ def rebuild_db(mdir: Path, compress_raw: bool = False, slim_analyses: bool = Fal
 
     with storage_lock(mdir):
         dbp = db_path_for(mdir)
-        for p in (dbp, dbp.with_name(dbp.name + "-wal"), dbp.with_name(dbp.name + "-shm")):
-            if p.exists():
-                p.unlink()
+        conn = open_db(dbp)
+        # Drop ONLY metrics tables so unified content tables (wb_items, wb_kv) remain intact
+        for _tbl in ("daily_totals", "account_daily", "videos", "video_daily_metrics", "snapshot_index", "fans_daily_net", "fans_eod"):
+            conn.execute(f'DROP TABLE IF EXISTS "{_tbl}"')
+        conn.commit()
+        conn.close()
 
         conn = open_db(dbp)
         try:

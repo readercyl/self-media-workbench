@@ -22,6 +22,7 @@ from library import (
     share_url,
     source_id,
 )
+import unified_db
 
 VALID_BUILDERS = ("codex", "codebuddy", "workbuddy", "openai_compat", "none")
 DEFAULT_SCOPES = ("主账号", "副账号")
@@ -543,15 +544,22 @@ def initialize(root, builder=None):
 
 
 class Store:
-    """Thread-safe, process-safe pure JSON store backed by 4 files in data/."""
+    """Thread-safe, process-safe store backed by unified SQLite (workbench.db) with JSON backup mirrors."""
 
     def __init__(self, root, recover=False, service_sink=None):
         self.root = Path(root).expanduser().resolve()
         self.config_path = self.root / "config.json"
-        if not self.config_path.exists():
+        self.db_path = unified_db.db_path_for(self.root)
+        if not self.config_path.exists() and not self.db_path.exists():
             raise ValueError("这里还没有内容库，请先运行 workbench.py init")
         self._service_sink = service_sink
         self._local_services = {}
+        try:
+            unified_db.migrate_json_if_needed(self.root, TABLE_FILES)
+        except Exception:
+            pass
+        if not self.config_path.exists() and unified_db.read_kv(self.root, "config") is None:
+            raise ValueError("这里还没有内容库，请先运行 workbench.py init")
 
     def close(self):
         pass
@@ -639,33 +647,22 @@ class Store:
         return True
 
     def _read_table(self, table, ensure_ref_codes=False):
-        path = self._table_path(table)
-        try:
-            st = path.stat()
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            sig = None
-        cache_key = (str(self.root), table)
-        if sig is not None and not ensure_ref_codes:
-            with _TABLE_CACHE_LOCK:
-                cached = _TABLE_CACHE.get(cache_key)
-                if cached is not None and cached[0] == sig:
-                    return copy.deepcopy(cached[1])
-        data = read_json(path, default=[])
-        items = data if isinstance(data, list) else []
+        if table not in TABLE_FILES:
+            raise ValueError("未知数据区：" + str(table))
+        items = unified_db.read_table(self.root, table)
+        if not items:
+            # Fallback auto-heal from JSON backup if DB table is empty
+            path = self._table_path(table)
+            data = read_json(path, default=[])
+            if isinstance(data, list) and data:
+                items = data
+                unified_db.write_table(self.root, table, items)
         if ensure_ref_codes and table in REF_CODE_RULES and items:
             self._assign_missing_ref_codes(table, items, persist=True)
-            try:
-                st = path.stat()
-                sig = (st.st_mtime_ns, st.st_size)
-            except OSError:
-                sig = None
-        if sig is not None:
-            with _TABLE_CACHE_LOCK:
-                _TABLE_CACHE[cache_key] = (sig, copy.deepcopy(items))
         return items
 
     def _write_table(self, table, rows):
+        unified_db.write_table(self.root, table, rows)
         path = self._table_path(table)
         atomic_json(path, rows)
         cache_key = (str(self.root), table)
@@ -767,7 +764,14 @@ class Store:
         return {name: self._local_services.get(name, {"status": "未测试"}) for name in ("getnote", "tikhub")}
 
     def _read_raw_config(self):
+        cfg = unified_db.read_kv(self.root, "config", default=None)
+        if isinstance(cfg, dict):
+            return cfg
         return read_json(self.config_path, default={})
+
+    def _save_raw_config(self, cfg):
+        unified_db.write_kv(self.root, "config", cfg)
+        atomic_json(self.config_path, cfg)
 
     def config(self):
         with self._locked():
@@ -789,12 +793,18 @@ class Store:
         return self.root / "tikhub_ledger.json"
 
     def _read_ledger(self):
-        data = read_json(self._ledger_path(), default={})
+        data = unified_db.read_kv(self.root, "tikhub_ledger", default=None)
+        if not isinstance(data, dict):
+            data = read_json(self._ledger_path(), default={})
         if not isinstance(data, dict):
             data = {}
         data.setdefault("months", {})
         data.setdefault("recent", [])
         return data
+
+    def _save_ledger(self, ledger):
+        unified_db.write_kv(self.root, "tikhub_ledger", ledger)
+        atomic_json(self._ledger_path(), ledger)
 
     def _current_month(self):
         return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%Y-%m")
@@ -854,7 +864,7 @@ class Store:
                 if raw_cfg.get("tikhub_enabled") or until_raw:
                     raw_cfg["tikhub_enabled"] = False
                     raw_cfg["tikhub_unlocked_until"] = ""
-                    atomic_json(self.config_path, raw_cfg)
+                    self._save_raw_config(raw_cfg)
                 raise ValueError("tikhub_disabled：TikHub 默认关闭省用，请先在设置页点击「临时解锁（30 分钟自动关闭）」")
             ledger = self._read_ledger()
             month = self._current_month()
@@ -867,7 +877,7 @@ class Store:
             recent = ledger.setdefault("recent", [])
             recent.insert(0, {"at": now(), "month": month, "endpoint": str(endpoint), "note": str(note)[:120]})
             ledger["recent"] = recent[:30]
-            atomic_json(self._ledger_path(), ledger)
+            self._save_ledger(ledger)
             return months[month]
 
     def unlock_tikhub(self, minutes=30):
@@ -877,7 +887,7 @@ class Store:
             cfg = self._read_raw_config()
             cfg["tikhub_enabled"] = True
             cfg["tikhub_unlocked_until"] = until
-            atomic_json(self.config_path, cfg)
+            self._save_raw_config(cfg)
         return self.tikhub_status()
 
     def lock_tikhub(self):
@@ -885,7 +895,7 @@ class Store:
             cfg = self._read_raw_config()
             cfg["tikhub_enabled"] = False
             cfg["tikhub_unlocked_until"] = ""
-            atomic_json(self.config_path, cfg)
+            self._save_raw_config(cfg)
         return self.tikhub_status()
 
     def record_tikhub_call(self, endpoint, note=""):
@@ -919,7 +929,7 @@ class Store:
         with self._locked():
             cfg = self.config()
             cfg.update(patch)
-            atomic_json(self.config_path, cfg)
+            self._save_raw_config(cfg)
             return cfg
 
     def update_settings(self, patch):
@@ -956,7 +966,7 @@ class Store:
             d["git_sync_enabled"] = bool(d.get("git_sync_enabled", False))
             d["metrics_schedule_times"] = validate_schedule_times(d["metrics_schedule_times"])
             cfg.update(d)
-            atomic_json(self.config_path, cfg)
+            self._save_raw_config(cfg)
             return d
 
     def material(self, record, manual=False):

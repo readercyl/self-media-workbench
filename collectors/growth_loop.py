@@ -46,7 +46,9 @@ def _vid_num(vid: str) -> int:
 
 
 def _load_latest_metrics(mdir: Path) -> Dict[str, Dict[str, Any]]:
-    dbp = mdir / "metrics.db"
+    dbp = mdir / "workbench.db"
+    if not dbp.is_file():
+        dbp = mdir / "metrics.db"
     if not dbp.is_file():
         return {}
     conn = sqlite3.connect(f"file:{dbp}?mode=ro", uri=True)

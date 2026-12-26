@@ -1681,136 +1681,30 @@ try {
   try { await task.finish({ keep: [] }); } catch (e) {}
 }
 
-// 严格完整性闸门：只有当前模式预期字段与详情全齐才算 ok，否则标 incomplete 并写失败日志
-function validatePlatformCompleteness(pk, pdata, mode) {
-  const miss = [];
-  if (!pdata || typeof pdata !== "object") return { ok: false, missing: ["platform_empty"] };
-  const acc = pdata.account || {};
-  const okFlags = pdata.api_ok || {};
-  const exp = Array.isArray(pdata.expected_details) ? pdata.expected_details : [];
-  const isFull = mode === "full";
-
-  if (pk === "xiaohongshu") {
-    if (!acc.personal_info || acc.personal_info.fans_count == null) miss.push("personal_info.fans_count");
-    if (!okFlags.posted) miss.push("posted_status");
-    if (!okFlags.notes_list) miss.push("notes_list");
-    if (isFull) {
-      for (const k of ["account_base", "audience_source", "view_periods", "fans_overall", "active_fans"]) {
-        if (acc[k] == null) miss.push(`account.${k}`);
-      }
-      const dets = pdata.note_details || {};
-      for (const id of exp) {
-        const d = dets[id];
-        if (!d) { miss.push(`detail:${id}`); continue; }
-        for (const f of ["base", "trend", "source", "portrait"]) {
-          if (d[f] == null) miss.push(`detail:${id}.${f}`);
-        }
-      }
-    }
-  } else if (pk === "wechat_channels") {
-    if (acc.fans_count == null) miss.push("auth.fans_count");
-    if (acc.fans_trend == null) miss.push("account.fans_trend");
-    if (!okFlags.post_list_manage) miss.push("post_list_manage");
-    if (isFull) {
-      if (acc.fans_num_exact == null) miss.push("account.fans_num_exact");
-      if (acc.all_post_total_7d == null) miss.push("account.all_post_total_7d");
-      if (!okFlags.stat_post_list) miss.push("stat_post_list");
-      const rows = Array.isArray(pdata.stat_post_list) ? pdata.stat_post_list : [];
-      if (rows.some(r => !r || !String(r.dom_play || "").trim())) miss.push("stat_post_list.dom_play");
-      const dets = pdata.post_details || {};
-      for (const id of exp) {
-        const d = dets[id];
-        if (!d) { miss.push(`detail:${id}`); continue; }
-        if (d.lost_rate == null) miss.push(`detail:${id}.lost_rate`);
-        if (d.source_aggregate == null) miss.push(`detail:${id}.source_aggregate`);
-      }
-    }
-  } else if (pk === "douyin") {
-    if (acc.follower_count == null) miss.push("account.follower_count");
-    if (!okFlags.work_list) miss.push("works_manage");
-    if (isFull) {
-      for (const k of ["author_diagnosis", "dashboard_7d", "dashboard_fans_7d", "top3"]) {
-        if (acc[k] == null) miss.push(`account.${k}`);
-      }
-      if (!okFlags.works_data_list) miss.push("works_data_list");
-      const wmIds = new Set((Array.isArray(pdata.works_manage) ? pdata.works_manage : []).map(w => String(w?.item_id || "")).filter(Boolean));
-      const wdList = Array.isArray(pdata.works_data_list) ? pdata.works_data_list : [];
-      if (wdList.length > 0 && wmIds.size < wdList.length) {
-        miss.push(`works_manage.count(${wmIds.size}<${wdList.length})`);
-      }
-      const dets = pdata.work_details || {};
-      for (const id of exp) {
-        const d = dets[id];
-        if (!d) { miss.push(`detail:${id}`); continue; }
-        for (const f of ["mget", "metrics_trend", "play_source", "search_keyword", "portrait", "audience_others", "item_compare"]) {
-          if (d[f] == null) miss.push(`detail:${id}.${f}`);
-        }
-      }
-    }
-  } else if (pk === "bilibili") {
-    if (!acc.nav || (!acc.nav.mid && !acc.nav.uname)) miss.push("account.nav");
-    if (acc.home == null) miss.push("account.home");
-    if (acc.up_status == null) miss.push("account.up_status");
-    if (!okFlags.archives_list) miss.push("archives_list");
-    if (isFull) {
-      for (const k of ["fans_stat_num", "fans_portrayal", "recent_compare"]) {
-        if (acc[k] == null) miss.push(`account.${k}`);
-      }
-      const dets = pdata.work_details || {};
-      const arcByBvid = new Map((Array.isArray(pdata.archives_list) ? pdata.archives_list : []).map(it => [String(it?.Archive?.bvid || ""), Number(it?.Archive?.ptime || 0)]));
-      const nowSec = Math.floor(Date.now() / 1000);
-      for (const id of exp) {
-        const d = dets[id];
-        if (!d) { miss.push(`detail:${id}`); continue; }
-        const ptime = arcByBvid.get(String(id)) || 0;
-        const ageHours = ptime > 0 ? (nowSec - ptime) / 3600 : 999;
-        for (const f of ["compare", "play_analyze", "limit", "graph"]) {
-          // B站深度曲线（graph）通常在发布次日 12:00 后产出，新稿 <24h 缺 graph 不判采集残缺
-          if (f === "graph" && ageHours < 24) continue;
-          if (d[f] == null) miss.push(`detail:${id}.${f}`);
-        }
-        // B站实测：新稿常有 overview 无 trans_fans，旧稿常有 trans_fans 无 overview，至少其一须齐备
-        if (d.overview == null && d.trans_fans == null) {
-          miss.push(`detail:${id}.overview_or_trans_fans`);
-        }
-      }
-    }
-  }
-  return { ok: miss.length === 0, missing: miss };
-}
+// 统一公共契约层：由 collectors/collector_contract.mjs 提供（update_metrics.sh 启动时注入）
+// 若单文件直接运行且未注入，则回退最小透传避免崩溃。
+const _applyContract = typeof applyPlatformContract === "function"
+  ? applyPlatformContract
+  : (_pk, pv) => pv;
+const _buildFailRows = typeof buildFailureLogRows === "function"
+  ? buildFailureLogRows
+  : () => [];
 
 for (const [pk, pv] of Object.entries(snapshot.platforms)) {
   if (!shouldRun(pk) || !pv) continue;
-  if (pv.status === "ok") {
-    const check = validatePlatformCompleteness(pk, pv, snapshot.mode);
-    pv.completeness_check = check;
-    if (!check.ok) {
-      pv.status = "incomplete";
-      pv.incomplete_fields = check.missing;
-      pv.error = `数据不完整（缺 ${check.missing.length} 项）：${check.missing.slice(0, 8).join(", ")}`;
-    }
-  }
+  const prevOk = (existingSnap && existingSnap.platforms && existingSnap.platforms[pk] && existingSnap.platforms[pk].status === "ok")
+    ? existingSnap.platforms[pk]
+    : null;
+  const prevAt = (existingSnap && existingSnap.collected_at) || "";
+  snapshot.platforms[pk] = _applyContract(pk, pv, prevOk, snapshot.mode, prevAt);
 }
 
 if (cfg.failureLogPath) {
-  const failRows = [];
-  for (const [pk, pv] of Object.entries(snapshot.platforms)) {
-    if (!shouldRun(pk)) continue;
-    if (!pv || pv.status !== "ok") {
-      failRows.push(JSON.stringify({
-        ts: localTimestamp(new Date()),
-        date: snapshot.date,
-        trigger: cfg.trigger || "manual",
-        mode: snapshot.mode,
-        platform: pk,
-        status: pv?.status || "error",
-        error: String(pv?.error || "").slice(0, 300),
-        missing_fields: Array.isArray(pv?.incomplete_fields) ? pv.incomplete_fields.slice(0, 30) : [],
-        missing_apis: Array.isArray(pv?.missing_apis) ? pv.missing_apis.slice(0, 30) : [],
-        relogin_diag: Array.isArray(pv?.relogin_diag) ? pv.relogin_diag.slice(-6) : [],
-      }));
-    }
-  }
+  const failRows = _buildFailRows(snapshot, {
+    trigger: cfg.trigger || "manual",
+    shouldRun,
+    ts: localTimestamp(new Date()),
+  }).map(r => JSON.stringify(r));
   if (failRows.length > 0) {
     try {
       await fs.mkdir(path.dirname(cfg.failureLogPath), { recursive: true });

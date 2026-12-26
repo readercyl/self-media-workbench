@@ -160,7 +160,7 @@ class StoreTests(unittest.TestCase):
         cfg["tikhub_enabled"] = True
         cfg["tikhub_monthly_limit"] = 1
         cfg["tikhub_unlocked_until"] = "2099-01-01T00:00:00"
-        library.atomic_json(self.store.config_path, cfg)
+        self.store._save_raw_config(cfg)
         st = self.store.tikhub_status()
         self.assertTrue(st["manual_unlocked"])
         self.store.reserve_tikhub_call("test")
@@ -403,7 +403,7 @@ class MetricsTests(unittest.TestCase):
             }
             metrics_store.persist_daily_run(mdir, analysis_am, raw_snapshot={"xhs": {"fans": 10}})
 
-            conn = metrics_store.open_db_ro(mdir / "metrics.db")
+            conn = metrics_store.open_db_ro(mdir / "workbench.db")
             try:
                 rows = conn.execute("SELECT date, xhs_fans, delta_fans FROM daily_totals ORDER BY date").fetchall()
             finally:

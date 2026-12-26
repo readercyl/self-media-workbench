@@ -633,7 +633,9 @@ def _now_iso_cst() -> str:
 
 
 def _load_registry_map(proj_dir: Path) -> Dict[str, Dict[str, Any]]:
-    reg_path = proj_dir / "数据与复盘" / "video_registry.json"
+    import paths
+    mdir = paths.metrics_dir(proj_dir)
+    reg_path = mdir / "video_registry.json"
     if not reg_path.is_file():
         return {}
     try:

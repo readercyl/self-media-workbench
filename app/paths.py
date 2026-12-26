@@ -34,12 +34,12 @@ def get_workspace(data_root: Optional[Path] = None) -> Path:
         return Path(env_ws).expanduser().resolve()
     if data_root is not None:
         p = Path(data_root).expanduser().resolve()
-        if p.name == "data":
+        if p.name in ("data", "数据"):
             p = p.parent
         # Support legacy <workspace>/自媒体工作台/data layout
-        if p.name == "自媒体工作台" or any((p.parent / sub).is_dir() for sub in ("数据与复盘", "生产中", "已发布")):
+        if p.name == "自媒体工作台" or any((p.parent / sub).is_dir() for sub in ("数据", "数据与复盘", "生产中", "已发布")):
             return p.parent
-        if (p / "数据与复盘").is_dir() or (p / "生产中").is_dir():
+        if any((p / sub).is_dir() for sub in ("数据", "数据与复盘", "生产中")):
             return p
         return p
     return REPO_ROOT / "workspace"
@@ -49,7 +49,21 @@ def metrics_dir(data_root: Path) -> Path:
     env_md = os.environ.get("METRICS_DATA_DIR", "").strip()
     if env_md:
         return Path(env_md).expanduser().resolve()
-    return get_workspace(data_root) / "数据与复盘"
+    ws = get_workspace(data_root)
+    unified = ws / "数据"
+    if unified.is_dir():
+        return unified
+    legacy = ws / "数据与复盘"
+    if legacy.is_dir():
+        return legacy
+    p = Path(data_root).expanduser().resolve()
+    if p.name == "数据":
+        return p
+    return unified
+
+
+def unified_db_path(data_root: Path) -> Path:
+    return metrics_dir(data_root) / "workbench.db"
 
 
 def collectors_dir(data_root: Optional[Path] = None) -> Path:
@@ -112,5 +126,5 @@ def find_bin(name: str, env_var: Optional[str] = None) -> str:
 
 def ensure_workspace_dirs(workspace: Path) -> None:
     ws = Path(workspace).expanduser().resolve()
-    for sub in ("生产中", "已发布", "数据与复盘/snapshots"):
+    for sub in ("生产中", "已发布", "数据/snapshots", "数据/.ai"):
         (ws / sub).mkdir(parents=True, exist_ok=True)

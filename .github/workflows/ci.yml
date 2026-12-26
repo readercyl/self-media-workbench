@@ -24,7 +24,9 @@ jobs:
           npm run check
           bash -n collectors/update_metrics.sh collectors/build_wx_consent_helper.sh
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        run: |
+          python -m unittest discover -s tests -v
+          npm test
       - name: Privacy & hardcoded path scan
         run: |
           if grep -rnE "/Users/[a-zA-Z0-9_-]+|19173401452|39208402686|oc_5ec84dc2|04-在跑项目|01-AI自媒体|01-个人档案|sk-[a-zA-Z0-9]{16,}" app collectors skills examples templates start.py README.md; then

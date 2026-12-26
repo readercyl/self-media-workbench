@@ -102,12 +102,24 @@ elif [[ -z "$PROJECT_DIR" ]]; then
     exit 1
   fi
 fi
-[[ -n "$DATA_DIR" ]] || DATA_DIR="$PROJECT_DIR/数据与复盘"
-if [[ -z "$WB_DATA_DIR" ]]; then
-  if [[ -d "$PROJECT_DIR/自媒体工作台/data" ]]; then
-    WB_DATA_DIR="$PROJECT_DIR/自媒体工作台/data"
+if [[ -z "$DATA_DIR" ]]; then
+  if [[ -d "$PROJECT_DIR/数据" ]]; then
+    DATA_DIR="$PROJECT_DIR/数据"
+  elif [[ -d "$PROJECT_DIR/数据与复盘" ]]; then
+    DATA_DIR="$PROJECT_DIR/数据与复盘"
   else
+    DATA_DIR="$PROJECT_DIR/数据"
+  fi
+fi
+if [[ -z "$WB_DATA_DIR" ]]; then
+  if [[ -d "$PROJECT_DIR/数据" && -f "$PROJECT_DIR/数据/config.json" ]]; then
+    WB_DATA_DIR="$PROJECT_DIR/数据"
+  elif [[ -d "$PROJECT_DIR/自媒体工作台/data" ]]; then
+    WB_DATA_DIR="$PROJECT_DIR/自媒体工作台/data"
+  elif [[ -d "$PROJECT_DIR/data" ]]; then
     WB_DATA_DIR="$PROJECT_DIR/data"
+  else
+    WB_DATA_DIR="$DATA_DIR"
   fi
 fi
 
@@ -341,6 +353,10 @@ PY
   set +e
   {
     printf 'const RUN_CONFIG = %s;\n' "$CONFIG_JSON"
+    if [[ -f "$SCRIPT_DIR/collector_contract.mjs" ]]; then
+      sed 's/^export //' "$SCRIPT_DIR/collector_contract.mjs"
+      printf '\n'
+    fi
     cat "$SCRIPT_DIR/collect_metrics.mjs"
   } | ego-browser nodejs
   COLLECT_RC=$?

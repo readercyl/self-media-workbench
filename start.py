@@ -58,29 +58,33 @@ def print_doctor(report: dict) -> None:
 
 def ensure_demo_workspace(ws: Path) -> Path:
     demo_src = EXAMPLES_DIR / "demo_workspace"
-    if not ws.exists():
-        shutil.copytree(demo_src, ws)
-    else:
-        for item in demo_src.rglob("*"):
-            rel = item.relative_to(demo_src)
-            dst = ws / rel
+    unified = ws / "数据"
+    unified.mkdir(parents=True, exist_ok=True)
+    # Copy demo data + metrics into the single unified 数据/ folder
+    for src_sub in ("data", "数据与复盘", "数据"):
+        src_dir = demo_src / src_sub
+        if not src_dir.is_dir():
+            continue
+        for item in src_dir.rglob("*"):
+            rel = item.relative_to(src_dir)
+            dst = unified / rel
             if item.is_dir():
                 dst.mkdir(parents=True, exist_ok=True)
             elif not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, dst)
-    for sub in ("生产中", "已发布", "数据与复盘/snapshots", "data/.ai"):
+    for sub in ("生产中", "已发布", "数据/snapshots", "数据/.ai"):
         (ws / sub).mkdir(parents=True, exist_ok=True)
     return ws
 
 
 def ensure_empty_workspace(ws: Path, builder: str = "none") -> Path:
     ws.mkdir(parents=True, exist_ok=True)
-    for sub in ("生产中", "已发布", "数据与复盘/snapshots", "data/.ai"):
+    for sub in ("生产中", "已发布", "数据/snapshots", "数据/.ai"):
         (ws / sub).mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(APP_DIR))
     from store import initialize  # noqa: WPS433
-    initialize(ws / "data", builder=builder)
+    initialize(ws / "数据", builder=builder)
     return ws
 
 
@@ -90,7 +94,7 @@ def main() -> int:
     ap.add_argument("command", nargs="?", default="run", choices=("run", "doctor"))
     ap.add_argument("--demo", action="store_true", help="使用脱敏演示工作区启动（零配置即看）")
     ap.add_argument("--workspace", default="", help="业务工作区目录（默认 ./workspace）")
-    ap.add_argument("--data-root", default="", help="独立数据目录（默认 <workspace>/data）")
+    ap.add_argument("--data-root", default="", help="独立数据目录（默认 <workspace>/数据）")
     ap.add_argument("--port", type=int, default=18520, help="监听端口（默认 18520）")
     ap.add_argument("--builder", choices=("none", "openai_compat", "codebuddy", "codex", "workbuddy"), default="")
     ap.add_argument("--no-open", action="store_true", help="启动时不自动打开浏览器")
@@ -105,11 +109,11 @@ def main() -> int:
     if args.demo:
         ws = Path(args.workspace).expanduser().resolve() if args.workspace else (REPO_ROOT / "workspace-demo")
         ensure_demo_workspace(ws)
-        data_root = Path(args.data_root).expanduser().resolve() if args.data_root else (ws / "data")
+        data_root = Path(args.data_root).expanduser().resolve() if args.data_root else (ws / "数据")
     else:
         ws = Path(args.workspace).expanduser().resolve() if args.workspace else (REPO_ROOT / "workspace")
-        data_root = Path(args.data_root).expanduser().resolve() if args.data_root else (ws / "data")
-        if not (data_root / "config.json").is_file():
+        data_root = Path(args.data_root).expanduser().resolve() if args.data_root else (ws / "数据")
+        if not (data_root / "config.json").is_file() and not (data_root / "workbench.db").is_file():
             ensure_empty_workspace(ws, builder=args.builder or "none")
 
     url = f"http://127.0.0.1:{args.port}"

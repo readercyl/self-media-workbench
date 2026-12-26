@@ -196,7 +196,7 @@ def _data_revision(root: Path) -> str:
         except OSError:
             parts.append(f"{rel}:0:0")
     proj = metrics.project_dir(root)
-    mdir = proj / "数据与复盘"
+    mdir = metrics.metrics_dir(root)
     watch_paths = [
         mdir,
         mdir / "video_registry.json",
@@ -207,7 +207,7 @@ def _data_revision(root: Path) -> str:
         mdir / "prediction" / "features.json",
         mdir / "prediction" / "training_report.json",
         mdir / "prediction" / "public_priors.json",
-        mdir / "metrics.db",
+        mdir / "workbench.db",
     ]
     for stage_name in ("生产中", "已发布"):
         sdir = proj / stage_name

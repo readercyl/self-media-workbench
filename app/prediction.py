@@ -191,7 +191,8 @@ def project_dir_from_root(data_root: Path) -> Path:
 
 
 def pred_dir(data_root: Path) -> Path:
-    p = project_dir_from_root(data_root) / "数据与复盘" / "prediction"
+    import paths
+    p = paths.metrics_dir(data_root) / "prediction"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -636,14 +637,20 @@ def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = Fal
 # ---------------- Metrics DB Reader (Strictly Used ONLY After Lock / For Training Targets) ----------------
 
 def load_actuals_by_video(data_root: Path, target_hours: float = 72.0) -> Dict[str, Dict[str, Any]]:
-    """Load ~72h snapshot and latest snapshot per video/platform from metrics.db."""
-    db_path = project_dir_from_root(data_root) / "数据与复盘" / "metrics.db"
+    """Load ~72h snapshot and latest snapshot per video/platform from unified workbench.db (or legacy metrics.db)."""
+    import paths
+    mdir = paths.metrics_dir(data_root)
+    db_path = mdir / "workbench.db"
+    if not db_path.is_file():
+        db_path = mdir / "metrics.db"
     if not db_path.is_file():
         return {}
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute("SELECT * FROM video_daily_metrics ORDER BY video_id, platform, age_hours ASC").fetchall()
+    except sqlite3.OperationalError:
+        rows = []
     finally:
         conn.close()
     grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
@@ -651,7 +658,7 @@ def load_actuals_by_video(data_root: Path, target_hours: float = 72.0) -> Dict[s
         d = dict(r)
         grouped.setdefault((d["video_id"], d["platform"]), []).append(d)
 
-    reg_path = project_dir_from_root(data_root) / "数据与复盘" / "video_registry.json"
+    reg_path = mdir / "video_registry.json"
     anomaly_map: Dict[Tuple[str, str], str] = {}
     if reg_path.is_file():
         try:
@@ -1807,8 +1814,11 @@ def _compact_rounds(rounds: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def get_ui_payload(data_root: Path, compact: bool = True) -> Dict[str, Any]:
+    import paths
     pdir = pred_dir(data_root)
-    db_path = project_dir_from_root(data_root) / "数据与复盘" / "metrics.db"
+    db_path = paths.metrics_dir(data_root) / "workbench.db"
+    if not db_path.is_file():
+        db_path = paths.metrics_dir(data_root) / "metrics.db"
     sig = (
         compact,
         _file_sig(pdir / "model_state.json"),

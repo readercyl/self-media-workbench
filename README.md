@@ -3,7 +3,7 @@
 本地优先、零打包构建的多平台自媒体工作台：**对标库 → 选题策划（初筛/拆解/成片对照）→ 作品审批（含四端定时发布）→ 作品数据（5 层诊断）**，附带可插拔 AI 引擎与首次启动配置向导。
 
 - **轻量依赖**：后端仅需 Python 3.9+（标准库 + `Pillow` + `numpy`），前端原生 JS 零构建，Node 脚本零 npm 第三方包。
-- **数据主权**：业务工作区与代码彻底分离，个人数据、媒体、数据库和密钥永不进入代码仓库。
+- **数据主权与单库存储**：业务工作区与代码彻底分离，全部内容表与多平台时序表统一保存在 `<workspace>/数据/workbench.db`（SQLite WAL 模式），并自动保留可读 JSON 备份便于 Git diff 与迁移恢复。
 - **开源协议**：[MIT](LICENSE)
 
 ## 5 分钟快速启动（推荐先跑 `--demo`）
@@ -47,7 +47,7 @@ python3 start.py --workspace ~/my-media-workspace --port 18520
 ```text
 self-media-workbench/
 ├── app/                # 后端（Python）+ static/（零构建前端）
-├── collectors/         # 多平台采集、5层诊断分析与存储脚本（含可选 WxConsentHelper.swift 源码）
+├── collectors/         # 多平台采集、公共契约层（collector_contract.mjs）、5层诊断与统一存储脚本
 ├── skills/             # 去个人化配套 Skill 模板（metrics-updater、scheduled-publish）
 ├── examples/           # 脱敏演示工作区与 config.example.json
 ├── templates/          # 可选常驻服务模板（macOS launchd / Linux systemd）
@@ -77,6 +77,7 @@ python3 -m py_compile start.py app/*.py collectors/*.py tests/*.py
 npm run check
 bash -n collectors/update_metrics.sh collectors/build_wx_consent_helper.sh
 python3 -m unittest discover -s tests -v
+npm test
 ```
 
 ## License

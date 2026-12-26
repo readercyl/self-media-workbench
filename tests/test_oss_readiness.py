@@ -36,7 +36,7 @@ class TestOpenSourceReadiness(unittest.TestCase):
             data_dir.mkdir()
             paths.set_workspace(ws)
             self.assertEqual(paths.get_workspace(data_dir), ws.resolve())
-            self.assertEqual(paths.metrics_dir(data_dir), (ws / "数据与复盘").resolve())
+            self.assertEqual(paths.metrics_dir(data_dir), (ws / "数据").resolve())
             self.assertEqual(paths.collectors_dir(data_dir), (REPO_ROOT / "collectors").resolve())
             self.assertIsNone(paths.glossary_path(data_dir))
             self.assertIsNone(paths.voice_guide_path(data_dir))
@@ -76,7 +76,7 @@ class TestOpenSourceReadiness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ws = Path(td) / "demo_ws"
             start.ensure_demo_workspace(ws)
-            st = store_mod.Store(ws / "data")
+            st = store_mod.Store(ws / "数据")
             try:
                 cfg = st.settings()
                 self.assertFalse(cfg["setup_completed"])
@@ -85,6 +85,7 @@ class TestOpenSourceReadiness(unittest.TestCase):
                 updated = st.update_settings({"brand_name": "测试品牌", "setup_completed": True})
                 self.assertTrue(updated["setup_completed"])
                 self.assertEqual(updated["brand_name"], "测试品牌")
+                self.assertTrue((ws / "数据" / "workbench.db").is_file())
             finally:
                 st.close()
 
@@ -96,6 +97,27 @@ class TestOpenSourceReadiness(unittest.TestCase):
             res = prediction.fit_target_model(samples, feat_names, 5.0, {"a": 0.1, "b": 0.1, "c": 0.1}, prior_sigma=0.5, lam=2.0, mode="log")
         self.assertEqual(len(caught), 0, f"Unexpected RuntimeWarnings: {[str(w.message) for w in caught]}")
         self.assertEqual(res["n_samples"], 3)
+
+    def test_unified_db_preserves_content_on_metrics_rebuild(self):
+        collectors_dir = REPO_ROOT / "collectors"
+        if str(collectors_dir) not in sys.path:
+            sys.path.insert(0, str(collectors_dir))
+        import metrics_store  # noqa: E402
+        import unified_db  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "数据"
+            (d / "snapshots").mkdir(parents=True)
+            store_mod.initialize(d, builder="none")
+            st = store_mod.Store(d)
+            st.material({"url": "https://www.xiaohongshu.com/explore/uni001", "title": "统一库测试"})
+            st.close()
+            self.assertEqual(metrics_store.db_path_for(d).resolve(), (d / "workbench.db").resolve())
+            metrics_store.rebuild_db(d)
+            info = unified_db.stats(d)
+            self.assertTrue(info["exists"])
+            self.assertEqual(info["wb_items"].get("materials"), 1)
+            self.assertIn("videos", info["tables"])
 
 
 if __name__ == "__main__":
