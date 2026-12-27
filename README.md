@@ -34,7 +34,7 @@ python3 start.py --workspace ~/my-media-workspace --port 18520
 |---|---|---|
 | 大屏看板 / 对标库 / 选题库 / 作品审批 / 作品数据 | ✅ 直接可用 | — |
 | 演示数据与首次配置向导 | ✅ `start.py --demo` | — |
-| 对标素材入库 | ✅ 手动 / 文本导入 | 联动已开源 [RedClipper](https://github.com/readercyl/RedClipper) 浏览器扩展 |
+| 对标素材入库 | ✅ 手动 / 文本导入 | 联动已开源 [ClipDock](https://github.com/readercyl/ClipDock) 浏览器扩展（小红书/抖音） |
 | AI 辅助（选题分析 / 复刻卡 / 简报） | ✅ `none` 离线规则模式 | `openai_compat`（DeepSeek / Ollama / OpenAI，见 `.env.example`）或本机 `CodeBuddy CLI` / `Codex` |
 | 视频 0–3s 切片与黄金三帧 | — | 安装 `ffmpeg` / `ffprobe` |
 | 四端自动数据采集与定时发布预填 | 复制发布包手动发 / 快照回填 | **macOS + `ego lite`（`ego-browser`）**，需自备登录态 |
