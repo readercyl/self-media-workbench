@@ -1269,6 +1269,11 @@ video::-webkit-media-controls-fullscreen-button{display:none !important}
 .ref-code-pill{display:inline-flex;align-items:center;margin:0;outline:none;border:1px solid var(--blue-border);background:var(--blue-bg);color:var(--blue);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:var(--fs-xs);font-weight:var(--fw-bold);padding:1.5px 6.5px;border-radius:6px;white-space:nowrap;cursor:pointer;line-height:1.35}
 .ref-code-pill:hover{background:#e0e7ff}
 .ref-code-pill.is-copied,.xhs-badge.ref-badge.is-copied{background:var(--green-bg) !important;color:var(--green) !important;border-color:rgba(18,128,92,.25) !important}
+.plat-pill{display:inline-flex;align-items:center;padding:1.5px 6.5px;border-radius:999px;font-size:var(--fs-xs);font-weight:var(--fw-bold);white-space:nowrap;line-height:1.35;border:1px solid transparent}
+.plat-pill.is-xhs{background:rgba(232,53,77,.10);color:#c81e3a;border-color:rgba(232,53,77,.20)}
+.plat-pill.is-dy{background:rgba(15,23,42,.08);color:#111827;border-color:rgba(15,23,42,.18)}
+.xhs-badge.plat-pill.is-xhs{background:rgba(232,53,77,.88);color:#fff;border-color:transparent}
+.xhs-badge.plat-pill.is-dy{background:rgba(15,23,42,.86);color:#fff;border-color:transparent}
 .xhs-badge.ref-badge{margin:0;border:0;background:rgba(47,84,235,.9);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;cursor:pointer}
 .xhs-badge.ref-badge:hover{background:var(--blue)}
 .mt-author-cell{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:var(--fw-medium);color:var(--ink-2)}
