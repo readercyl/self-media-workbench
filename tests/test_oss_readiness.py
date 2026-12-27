@@ -52,6 +52,17 @@ class TestOpenSourceReadiness(unittest.TestCase):
             paths.set_workspace(None)
             self.assertEqual(paths.get_workspace(child_data), child.resolve())
 
+    def test_prediction_project_dir_resolves_unified_data_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            data_dir = ws / "数据"
+            ep_dir = ws / "已发布" / "视频12-12.26-测试"
+            data_dir.mkdir(parents=True)
+            ep_dir.mkdir(parents=True)
+            paths.set_workspace(None)
+            self.assertEqual(prediction.project_dir_from_root(data_dir), ws.resolve())
+            self.assertEqual(prediction._find_episode_dir(prediction.project_dir_from_root(data_dir), "视频12"), ep_dir.resolve())
+
     def test_engines_none_and_openai_compat(self):
         avail_none = engines.availability("none")
         self.assertTrue(avail_none["installed"])

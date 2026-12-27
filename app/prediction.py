@@ -184,10 +184,8 @@ def now_iso() -> str:
 
 
 def project_dir_from_root(data_root: Path) -> Path:
-    r = Path(data_root).resolve()
-    if r.name == "data" and r.parent.name == "自媒体工作台":
-        return r.parent.parent
-    return r
+    import paths
+    return paths.get_workspace(data_root)
 
 
 def pred_dir(data_root: Path) -> Path:
