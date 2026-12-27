@@ -100,17 +100,25 @@ def is_relative_to(path: Path, base: Path) -> bool:
 def share_url(text):
     match = re.search(r"https?://[^\s<>\[\]\"，。]+", text)
     if not match:
-        raise ValueError("请提供完整的小红书分享链接")
+        raise ValueError("请提供完整的小红书或抖音分享链接")
     url = match.group().rstrip(")）")
     host = (urlparse(url).hostname or "").lower()
-    allowed = ("xiaohongshu.com", "xhslink.com", "xhslink.cn")
+    allowed = ("xiaohongshu.com", "xhslink.com", "xhslink.cn", "douyin.com", "iesdouyin.com")
     if not any(host == h or host.endswith("." + h) for h in allowed):
-        raise ValueError("只接受小红书或 xhslink 分享链接")
+        raise ValueError("只接受小红书或抖音分享链接")
     return url
 
 
 def source_id(url):
     url = share_url(url)
+    host = (urlparse(url).hostname or "").lower()
+    if host.endswith("douyin.com"):
+        m_modal = re.search(r"[?&]modal_id=(\d{10,25})", url)
+        if m_modal:
+            return "dy:" + m_modal.group(1)
+        m_dy = re.search(r"/(?:video|note)/(\d{10,25})(?:[/?#]|$)", url)
+        if m_dy:
+            return "dy:" + m_dy.group(1)
     match = re.search(r"/(?:explore|discovery/item)/([0-9a-fA-F]{24})(?:[/?#]|$)", url)
     if match:
         return "xhs:" + match.group(1).lower()

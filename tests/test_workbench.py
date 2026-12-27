@@ -531,6 +531,67 @@ class LiveReadOnlyServerTests(unittest.TestCase):
         self.assertEqual(self._req("GET", "/api/prediction?full=1")[0], 200)
         self.assertEqual(self._req("GET", "/api/briefings")[0], 200)
 
+    def test_douyin_material_and_creator_ingest(self):
+        from app import store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store.initialize(tmp)
+            st = store.Store(tmp)
+
+            # Douyin material with numeric aweme_id succeeds and gets dy: prefix + english platform enum
+            dy_mat = st.material(
+                {
+                    "platform": "douyin",
+                    "note_id": "7456123456789012345",
+                    "url": "https://www.douyin.com/video/7456123456789012345",
+                    "title": "抖音视频测试",
+                    "author": "同昵称作者",
+                    "metrics": {"likes": 120, "saves": 30, "comments": 5},
+                }
+            )
+            self.assertEqual(dy_mat["id"], "dy:7456123456789012345")
+            self.assertEqual(dy_mat["platform"], "douyin")
+
+            # Structured KV import accepts Douyin aliases
+            parsed = store.parse_structured_notes(
+                "作品ID：7456123456789012399\n"
+                "作品链接：https://www.douyin.com/video/7456123456789012399\n"
+                "作品标题：KV抖音测试\n"
+                "作品内容：正文第一行 #AI工具\n"
+                "作者昵称：抖音达人\n"
+                "点赞量：88\n"
+            )
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0]["id"], "dy:7456123456789012399")
+            self.assertEqual(parsed[0]["platform"], "douyin")
+
+            # Creator import isolates Douyin and XHS creators with the same name and skips pgy_url for Douyin
+            res_dy = st.import_structured_creator(
+                "作者sec_uid：MS4wLjABAAAAdy001\n"
+                "抖音号：dy_001\n"
+                "作者昵称：同昵称作者\n"
+                "作者链接：https://www.douyin.com/user/MS4wLjABAAAAdy001\n"
+                "获赞：5555\n"
+            )
+            self.assertEqual(res_dy["added"], 1)
+            self.assertEqual(res_dy["items"][0]["id"], "dy_creator:MS4wLjABAAAAdy001")
+            self.assertEqual(res_dy["items"][0]["platform"], "douyin")
+            self.assertNotIn("pgy_url", res_dy["items"][0])
+
+            res_xhs = st.import_structured_creator(
+                "博主ID：5e539a000000000001008331\n"
+                "小红书号：xhs_001\n"
+                "博主昵称：同昵称作者\n"
+                "主页链接：https://www.xiaohongshu.com/user/profile/5e539a000000000001008331\n"
+            )
+            self.assertEqual(res_xhs["added"], 1)
+            self.assertEqual(res_xhs["items"][0]["platform"], "xiaohongshu")
+            self.assertEqual(len(st._read_table("creators")), 2)
+
+            # Invalid XHS note_id still fails fast
+            with self.assertRaises(ValueError):
+                st.material({"note_id": "not-valid-id", "url": "https://www.xiaohongshu.com/explore/bad"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -201,14 +201,39 @@ def compact_material(doc):
     return out
 
 
+def _infer_benchmark_platform(platform="", item_id="", url=""):
+    raw = str(platform or "").strip().lower()
+    if raw in ("douyin", "抖音", "dy"):
+        return "douyin"
+    if raw in ("xiaohongshu", "小红书", "xhs"):
+        return "xiaohongshu"
+    sid = str(item_id or "").strip()
+    if sid.startswith(("dy:", "dy_creator:")):
+        return "douyin"
+    if sid.startswith(("xhs:", "creator:")):
+        return "xiaohongshu"
+    u = str(url or "").strip().lower()
+    if "douyin.com" in u:
+        return "douyin"
+    return "xiaohongshu"
+
+
 _STRUCTURED_KEYS = {
-    "笔记ID", "笔记id", "笔记链接", "笔记类型", "笔记标题", "笔记内容", "笔记话题",
+    "笔记ID", "笔记id", "作品ID", "作品id", "视频ID", "视频id",
+    "笔记链接", "作品链接", "视频链接",
+    "笔记类型", "作品类型", "视频类型",
+    "笔记标题", "作品标题",
+    "笔记内容", "作品内容", "视频描述",
+    "笔记话题", "作品话题", "视频话题",
     "点赞量", "点赞数", "收藏量", "收藏数", "评论量", "评论数", "分享量", "分享数",
     "发布日期", "发布时间", "更新时间", "IP地址", "IP属地",
-    "博主ID", "博主id", "博主链接", "博主昵称", "博主名称",
-    "作者", "小红书号", "粉丝数", "获赞与收藏", "博主简介",
-    "图片数量", "笔记封面链接", "封面链接", "笔记图片链接",
-    "笔记视频时长", "笔记视频链接", "视频时长", "视频链接",
+    "博主ID", "博主id", "作者ID", "达人UID",
+    "博主链接", "作者链接", "达人链接",
+    "博主昵称", "博主名称", "作者昵称", "达人昵称",
+    "作者", "小红书号", "抖音号", "粉丝数", "获赞与收藏", "获赞", "博主简介", "作者简介", "达人简介",
+    "图片数量", "笔记封面链接", "作品封面链接", "视频封面链接", "封面链接",
+    "笔记图片链接", "作品图片链接", "视频图片链接",
+    "笔记视频时长", "笔记视频链接", "视频时长", "视频文件链接",
     "来源关键词", "采集时间", "视频文稿",
 }
 _FIELD_LINE_RE = re.compile(r"^\s*(" + "|".join(re.escape(k) for k in sorted(_STRUCTURED_KEYS, key=len, reverse=True)) + r")\s*[:：]\s*(.*)$")
@@ -266,14 +291,18 @@ def parse_structured_notes(text):
     blocks = []
     cur = {}
     last_key = None
+    _id_keys = ("笔记ID", "笔记id", "作品ID", "作品id", "视频ID", "视频id")
+    _url_keys = ("笔记链接", "作品链接", "视频链接")
+    _title_keys = ("笔记标题", "作品标题")
     for raw_line in str(text or "").splitlines():
         m = _FIELD_LINE_RE.match(raw_line)
         if m:
             key, val = m.group(1), m.group(2).strip()
+            has_id_or_url = any(k in cur for k in (*_id_keys, *_url_keys))
             if (
-                (key in ("笔记ID", "笔记id") and ("笔记ID" in cur or "笔记id" in cur or "笔记链接" in cur))
-                or (key == "笔记链接" and "笔记链接" in cur)
-                or (key == "笔记标题" and "笔记标题" in cur and ("笔记ID" in cur or "笔记id" in cur or "笔记链接" in cur))
+                (key in _id_keys and has_id_or_url)
+                or (key in _url_keys and any(k in cur for k in _url_keys))
+                or (key in _title_keys and any(k in cur for k in _title_keys) and has_id_or_url)
             ):
                 blocks.append(cur)
                 cur = {}
@@ -286,7 +315,7 @@ def parse_structured_notes(text):
             if re.fullmatch(r"[-=*_—]{3,}", stripped):
                 last_key = None
                 continue
-            if last_key in ("笔记链接", "笔记ID", "笔记id", "博主链接", "笔记封面链接", "封面链接", "笔记视频链接", "视频链接"):
+            if last_key in (*_id_keys, *_url_keys, "博主链接", "作者链接", "达人链接", "笔记封面链接", "作品封面链接", "视频封面链接", "封面链接", "笔记视频链接", "视频文件链接"):
                 continue
             cur[last_key] = (cur.get(last_key, "") + "\n" + stripped).strip()
     if cur:
@@ -294,10 +323,22 @@ def parse_structured_notes(text):
 
     items = []
     for b in blocks:
-        nid = (b.get("笔记ID") or b.get("笔记id") or "").strip()
-        if nid and not re.fullmatch(r"[0-9a-fA-F]{24}", nid):
-            nid = ""
-        raw_url = (b.get("笔记链接") or "").strip()
+        raw_nid = (b.get("笔记ID") or b.get("笔记id") or b.get("作品ID") or b.get("作品id") or b.get("视频ID") or b.get("视频id") or "").strip()
+        raw_url = (b.get("笔记链接") or b.get("作品链接") or b.get("视频链接") or "").strip()
+        is_dy_hint = (
+            raw_nid.lower().startswith("dy:")
+            or bool(re.fullmatch(r"\d{10,25}", raw_nid))
+            or ("douyin.com" in raw_url.lower())
+            or any(k in b for k in ("作品ID", "作品链接", "视频ID", "视频描述", "抖音号"))
+        )
+        nid = ""
+        if is_dy_hint:
+            clean_dy = re.sub(r"^dy:", "", raw_nid, flags=re.IGNORECASE).strip()
+            if re.fullmatch(r"\d{10,25}", clean_dy):
+                nid = clean_dy
+        elif raw_nid and re.fullmatch(r"(?:xhs:)?[0-9a-fA-F]{24}", raw_nid, flags=re.IGNORECASE):
+            nid = re.sub(r"^xhs:", "", raw_nid, flags=re.IGNORECASE).lower()
+
         url = ""
         if raw_url:
             try:
@@ -305,16 +346,21 @@ def parse_structured_notes(text):
             except ValueError:
                 url = ""
         if not url and nid:
-            url = "https://www.xiaohongshu.com/explore/" + nid.lower()
+            url = f"https://www.douyin.com/video/{nid}" if is_dy_hint else ("https://www.xiaohongshu.com/explore/" + nid.lower())
         if not url:
             continue
-        key = ("xhs:" + nid.lower()) if nid else source_id(url)
-        title = " ".join((b.get("笔记标题") or "").split()).strip()[:200]
-        author = " ".join((b.get("博主昵称") or b.get("博主名称") or b.get("作者") or "").split()).strip()[:80]
-        cover = (b.get("笔记封面链接") or b.get("封面链接") or "").strip()
+        plat = "douyin" if (is_dy_hint or "douyin.com" in url.lower()) else "xiaohongshu"
+        if nid:
+            key = f"dy:{nid}" if plat == "douyin" else f"xhs:{nid.lower()}"
+        else:
+            key = source_id(url)
+        title = " ".join((b.get("笔记标题") or b.get("作品标题") or "").split()).strip()[:200]
+        author = " ".join((b.get("博主昵称") or b.get("博主名称") or b.get("作者昵称") or b.get("达人昵称") or b.get("作者") or "").split()).strip()[:80]
+        cover = (b.get("笔记封面链接") or b.get("作品封面链接") or b.get("视频封面链接") or b.get("封面链接") or "").strip()
         if cover and not cover.startswith(("http://", "https://")):
             cover = ""
-        hashtags = _extract_hashtags(b.get("笔记话题", ""), b.get("笔记内容", ""))
+        content_raw = b.get("笔记内容") or b.get("作品内容") or b.get("视频描述") or ""
+        hashtags = _extract_hashtags(b.get("笔记话题") or b.get("作品话题") or b.get("视频话题") or "", content_raw)
         metrics = {
             "likes": _parse_int_metric(b.get("点赞量") if "点赞量" in b else b.get("点赞数")),
             "saves": _parse_int_metric(b.get("收藏量") if "收藏量" in b else b.get("收藏数")),
@@ -322,26 +368,26 @@ def parse_structured_notes(text):
         }
         pub = _parse_published_time(b.get("发布时间", ""))
         author_fans = _parse_int_metric(b.get("粉丝数"))
-        author_url = (b.get("博主链接") or "").strip()
+        author_url = (b.get("博主链接") or b.get("作者链接") or b.get("达人链接") or "").strip()
         if author_url and not author_url.startswith(("http://", "https://")):
             author_url = ""
         share_count = _parse_int_metric(b.get("分享量") if "分享量" in b else b.get("分享数"))
-        author_uid = (b.get("博主ID") or b.get("博主id") or "").strip()[:60]
-        author_xhs_id = (b.get("小红书号") or "").strip()[:60]
-        author_inter = _parse_int_metric(b.get("获赞与收藏"))
-        author_bio = (b.get("博主简介") or "").strip()[:500]
-        note_type = (b.get("笔记类型") or "").strip()[:16]
-        content = (b.get("笔记内容") or "").strip()
+        author_uid = (b.get("博主ID") or b.get("博主id") or b.get("作者ID") or b.get("达人UID") or "").strip()[:120]
+        author_xhs_id = (b.get("小红书号") or b.get("抖音号") or "").strip()[:60]
+        author_inter = _parse_int_metric(b.get("获赞与收藏") if "获赞与收藏" in b else b.get("获赞"))
+        author_bio = (b.get("博主简介") or b.get("作者简介") or b.get("达人简介") or "").strip()[:500]
+        note_type = (b.get("笔记类型") or b.get("作品类型") or b.get("视频类型") or "").strip()[:16]
+        content = content_raw.strip()
         upd_time = _parse_published_time(b.get("更新时间", ""))
         cap_raw = (b.get("采集时间") or "").strip()
         captured_at = _parse_published_time(cap_raw) or cap_raw[:32]
         create_date = (b.get("发布日期") or "").strip()[:40]
         ip_loc = (b.get("IP地址") or b.get("IP属地") or "").strip()[:40]
         img_count = _parse_int_metric(b.get("图片数量"))
-        raw_img_urls = [u.strip() for u in (b.get("笔记图片链接") or "").splitlines() if u.strip().startswith(("http://", "https://"))]
+        raw_img_urls = [u.strip() for u in (b.get("笔记图片链接") or b.get("作品图片链接") or b.get("视频图片链接") or "").splitlines() if u.strip().startswith(("http://", "https://"))]
         dur_raw = (b.get("笔记视频时长") or b.get("视频时长") or "").strip()
         dur_sec = _parse_duration_sec(dur_raw)
-        video_play_url = (b.get("笔记视频链接") or b.get("视频链接") or "").strip()
+        video_play_url = (b.get("笔记视频链接") or b.get("视频文件链接") or (b.get("视频链接") if plat == "xiaohongshu" else "") or "").strip()
         if video_play_url and not video_play_url.startswith(("http://", "https://")):
             video_play_url = ""
         video_transcript = (b.get("视频文稿") or "").strip()
@@ -349,6 +395,7 @@ def parse_structured_notes(text):
         search_keywords = [x.strip() for x in re.split(r"[,，、\n]+", kw_raw) if x.strip()][:10] if kw_raw else []
         rec = {
             "id": key,
+            "platform": plat,
             "url": url,
             "title": title,
             "author": author,
@@ -358,7 +405,7 @@ def parse_structured_notes(text):
             "source": "个人收集",
         }
         if nid:
-            rec["note_id"] = nid.lower()
+            rec["note_id"] = nid if plat == "douyin" else nid.lower()
         if note_type:
             rec["note_type"] = note_type
         if content:
@@ -407,23 +454,23 @@ def parse_structured_notes(text):
 
 
 _CREATOR_KEYS = {
-    "博主名称", "博主昵称", "名称", "昵称", "用户名", "账号名称",
-    "小红书号", "红薯号", "博主ID", "博主id", "账号ID",
+    "博主名称", "博主昵称", "作者昵称", "达人昵称", "名称", "昵称", "用户名", "账号名称",
+    "小红书号", "红薯号", "抖音号", "博主ID", "博主id", "作者sec_uid", "达人加密UID", "达人UID", "账号ID",
     "IP属地", "IP地址", "属地", "IP",
-    "简介", "个人简介", "博主简介", "签名", "个性签名",
-    "性别", "博主性别", "地区", "所在地区", "城市",
+    "简介", "个人简介", "博主简介", "作者简介", "达人简介", "签名", "个性签名",
+    "性别", "博主性别", "达人性别", "地区", "所在地区", "城市",
     "关注", "关注数",
     "粉丝", "粉丝数",
-    "获赞与收藏", "获赞收藏", "赞藏数", "点赞与收藏", "获赞与收藏数",
-    "笔记数", "作品数", "作品数量", "发布作品数",
-    "头像", "头像链接", "博主头像链接", "封面链接",
-    "主页链接", "博主链接", "主页",
+    "获赞与收藏", "获赞收藏", "获赞", "赞藏数", "点赞与收藏", "获赞与收藏数",
+    "笔记数", "作品数", "作品总数", "作品数量", "发布作品数",
+    "头像", "头像链接", "博主头像链接", "作者头像链接", "达人头像链接", "封面链接",
+    "主页链接", "博主链接", "作者链接", "达人链接", "主页",
     "博主蒲公英链接", "蒲公英链接", "蒲公英",
     "采集时间", "更新时间", "入库时间",
     "内容方向", "方向", "借鉴点", "分组",
     "职业标签", "地区标签", "生日标签", "学校标签", "来源关键词",
 }
-_CREATOR_MULTILINE_KEYS = {"简介", "个人简介", "博主简介", "签名", "个性签名", "内容方向", "方向", "借鉴点"}
+_CREATOR_MULTILINE_KEYS = {"简介", "个人简介", "博主简介", "作者简介", "达人简介", "签名", "个性签名", "内容方向", "方向", "借鉴点"}
 _CREATOR_LINE_RE = re.compile(r"^\s*(" + "|".join(re.escape(k) for k in sorted(_CREATOR_KEYS, key=len, reverse=True)) + r")\s*[:：]\s*(.*)$")
 
 
@@ -472,22 +519,29 @@ def parse_structured_creator(text):
 
     def _clean_url(u):
         u = (u or "").strip()
-        if u and u.startswith(("www.xiaohongshu.com", "pgy.xiaohongshu.com", "sns-")):
+        if u and u.startswith(("www.xiaohongshu.com", "pgy.xiaohongshu.com", "www.douyin.com", "sns-")):
             u = "https://" + u
         return u if u.startswith(("http://", "https://")) else ""
 
     out = []
     for b in blocks:
-        name = " ".join(_first(b, "博主名称", "博主昵称", "名称", "昵称", "用户名", "账号名称").split())[:80]
-        platform_uid = _first(b, "博主ID", "博主id", "账号ID")[:60]
-        xhs_id = _first(b, "小红书号", "红薯号")[:60]
+        name = " ".join(_first(b, "博主名称", "博主昵称", "作者昵称", "达人昵称", "名称", "昵称", "用户名", "账号名称").split())[:80]
+        sec_uid = _first(b, "作者sec_uid", "达人加密UID")[:120]
+        douyin_uid = _first(b, "达人UID")[:60]
+        profile_url = _clean_url(_first(b, "主页链接", "博主链接", "作者链接", "达人链接", "主页"))
+        plat = _infer_benchmark_platform(
+            "douyin" if (sec_uid or "抖音号" in b or "douyin.com" in profile_url.lower()) else "",
+            "",
+            profile_url,
+        )
+        platform_uid = (sec_uid if plat == "douyin" else "") or _first(b, "博主ID", "博主id", "账号ID")[:120]
+        xhs_id = _first(b, "小红书号", "红薯号", "抖音号")[:60]
         ip_loc = _first(b, "IP属地", "IP地址", "属地", "IP")[:40]
-        bio = _first(b, "简介", "个人简介", "博主简介", "签名", "个性签名")[:500]
-        gender = _first(b, "性别", "博主性别")[:16]
+        bio = _first(b, "简介", "个人简介", "博主简介", "作者简介", "达人简介", "签名", "个性签名")[:500]
+        gender = _first(b, "性别", "博主性别", "达人性别")[:16]
         region = _first(b, "地区", "所在地区", "城市")[:40]
-        profile_url = _clean_url(_first(b, "主页链接", "博主链接", "主页"))
-        cover_url = _clean_url(_first(b, "头像", "头像链接", "博主头像链接", "封面链接"))
-        pgy_url = _clean_url(_first(b, "博主蒲公英链接", "蒲公英链接", "蒲公英"))
+        cover_url = _clean_url(_first(b, "头像", "头像链接", "博主头像链接", "作者头像链接", "达人头像链接", "封面链接"))
+        pgy_url = "" if plat == "douyin" else _clean_url(_first(b, "博主蒲公英链接", "蒲公英链接", "蒲公英"))
         cap_raw = _first(b, "采集时间", "更新时间", "入库时间")
         captured_at = _parse_published_time(cap_raw) or cap_raw[:32]
         if not name and (xhs_id or platform_uid):
@@ -495,6 +549,7 @@ def parse_structured_creator(text):
         if not name:
             continue
         rec = {
+            "platform": plat,
             "name": name,
             "platform_uid": platform_uid,
             "xhs_id": xhs_id,
@@ -504,8 +559,8 @@ def parse_structured_creator(text):
             "region": region,
             "following_count": _parse_int_metric(_first(b, "关注", "关注数")),
             "fans_count": _parse_int_metric(_first(b, "粉丝", "粉丝数")),
-            "likes_saves_count": _parse_int_metric(_first(b, "获赞与收藏", "获赞收藏", "赞藏数", "点赞与收藏", "获赞与收藏数")),
-            "notes_count": _parse_int_metric(_first(b, "笔记数", "作品数", "作品数量", "发布作品数")),
+            "likes_saves_count": _parse_int_metric(_first(b, "获赞与收藏", "获赞收藏", "获赞", "赞藏数", "点赞与收藏", "获赞与收藏数")),
+            "notes_count": _parse_int_metric(_first(b, "笔记数", "作品数", "作品总数", "作品数量", "发布作品数")),
             "profile_url": profile_url,
             "cover_url": cover_url,
             "pgy_url": pgy_url,
@@ -518,6 +573,10 @@ def parse_structured_creator(text):
             "birthday_tag": _first(b, "生日标签")[:60],
             "college_tag": _first(b, "学校标签")[:80],
         }
+        if sec_uid:
+            rec["sec_uid"] = sec_uid
+        if douyin_uid:
+            rec["douyin_uid"] = douyin_uid
         kw_raw = _first(b, "来源关键词")
         if kw_raw:
             rec["search_keywords"] = [x.strip() for x in re.split(r"[,，、\n]+", kw_raw) if x.strip()][:10]
@@ -971,11 +1030,21 @@ class Store:
             return d
 
     def material(self, record, manual=False):
-        key = source_id(record.get("url", ""))
-        if record.get("note_id"):
-            if not re.fullmatch(r"[0-9a-fA-F]{24}", str(record["note_id"])):
-                raise ValueError("小红书笔记 ID 无效")
-            key = "xhs:" + record["note_id"].lower()
+        raw_url = str(record.get("url") or "").strip()
+        raw_nid = str(record.get("note_id") or "").strip()
+        plat = _infer_benchmark_platform(record.get("platform"), raw_nid or record.get("id") or "", raw_url)
+        key = source_id(raw_url)
+        if raw_nid:
+            if plat == "douyin":
+                clean_dy = re.sub(r"^dy:", "", raw_nid, flags=re.IGNORECASE).strip()
+                if not re.fullmatch(r"\d{10,25}", clean_dy):
+                    raise ValueError("抖音作品 ID 无效")
+                key = "dy:" + clean_dy
+            else:
+                clean_xhs = re.sub(r"^xhs:", "", raw_nid, flags=re.IGNORECASE).strip()
+                if not re.fullmatch(r"[0-9a-fA-F]{24}", clean_xhs):
+                    raise ValueError("小红书笔记 ID 无效")
+                key = "xhs:" + clean_xhs.lower()
         def _apply(items):
             old_idx = next((i for i, x in enumerate(items) if x.get("id") == key), None)
             old = dict(items[old_idx]) if old_idx is not None else {}
@@ -1000,6 +1069,7 @@ class Store:
                     continue
                 if v is not None and v != "" and v != [] and v != {}:
                     doc[k] = v
+            doc["platform"] = _infer_benchmark_platform(doc.get("platform"), key, doc.get("url") or raw_url)
             doc.update(id=key, created_at=old.get("created_at", now()), updated_at=now())
             if manual and record.get("title"):
                 doc.pop("original_title_verified", None)
@@ -1182,7 +1252,17 @@ class Store:
         name = " ".join(str(payload.get("name", "")).split()).strip()
         if not name or len(name) > 80:
             raise ValueError("请填写对标账号名称（80字以内）")
-        cid = str(payload.get("id") or (existing or {}).get("id") or "").strip() or ("creator:" + uuid.uuid4().hex[:12])
+        plat = _infer_benchmark_platform(
+            payload.get("platform") or (existing or {}).get("platform") or "",
+            payload.get("id") or (existing or {}).get("id") or "",
+            payload.get("profile_url") or (existing or {}).get("profile_url") or "",
+        )
+        prefix = "dy_creator:" if plat == "douyin" else "creator:"
+        raw_cid = str(payload.get("id") or (existing or {}).get("id") or "").strip()
+        if not raw_cid:
+            uid_seed = str(payload.get("sec_uid") or payload.get("platform_uid") or "").strip()
+            raw_cid = f"{prefix}{uid_seed}" if uid_seed else (prefix + uuid.uuid4().hex[:12])
+        cid = raw_cid
         grp = str(payload.get("group") or (existing or {}).get("group") or "AI 工具 / AI 教程").strip()
         if grp not in CREATOR_GROUPS:
             grp = "AI 工具 / AI 教程"
@@ -1211,6 +1291,7 @@ class Store:
         learn = str(payload["learn"] if "learn" in payload and payload["learn"] is not None else ((existing or {}).get("learn") or "")).strip()[:400]
         doc = _apply_scopes({
             "id": cid,
+            "platform": plat,
             "name": name,
             "group": grp,
             "direction": direction,
@@ -1225,7 +1306,7 @@ class Store:
         if existing and existing.get("ref_code"):
             doc["ref_code"] = existing["ref_code"]
         for txt_key, lim in (
-            ("platform_uid", 60), ("xhs_id", 60), ("ip_location", 40),
+            ("platform_uid", 120), ("sec_uid", 120), ("douyin_uid", 60), ("xhs_id", 60), ("ip_location", 40),
             ("gender", 16), ("region", 40), ("bio", 500),
             ("pgy_url", 400), ("captured_at", 40),
             ("profession_tag", 60), ("location_tag", 60),
@@ -1235,6 +1316,8 @@ class Store:
             if val is None and existing:
                 val = existing.get(txt_key)
             if val:
+                if txt_key == "pgy_url" and plat == "douyin":
+                    continue
                 doc[txt_key] = str(val).strip()[:lim]
         raw_kws = payload.get("search_keywords")
         if raw_kws is None and existing:
@@ -1330,11 +1413,18 @@ class Store:
             added = updated = 0
             saved = []
             for rec in parsed:
+                rplat = _infer_benchmark_platform(rec.get("platform"), "", rec.get("profile_url"))
                 match_idx = None
                 for i, cur in enumerate(items):
-                    if (rec.get("xhs_id") and cur.get("xhs_id") == rec["xhs_id"]) or (
-                        rec.get("profile_url") and cur.get("profile_url") == rec["profile_url"]
-                    ) or clean(cur.get("name", "")) == clean(rec["name"]):
+                    cplat = _infer_benchmark_platform(cur.get("platform"), cur.get("id"), cur.get("profile_url"))
+                    if cplat != rplat:
+                        continue
+                    if (
+                        (rec.get("platform_uid") and cur.get("platform_uid") == rec["platform_uid"])
+                        or (rec.get("xhs_id") and cur.get("xhs_id") == rec["xhs_id"])
+                        or (rec.get("profile_url") and cur.get("profile_url") == rec["profile_url"])
+                        or clean(cur.get("name", "")) == clean(rec["name"])
+                    ):
                         match_idx = i
                         break
                 match = items[match_idx] if match_idx is not None else None
