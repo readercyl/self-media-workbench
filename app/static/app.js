@@ -516,7 +516,7 @@ let heroEpId = savedUI.heroEpId || '';
 let studioEpKey = savedUI.studioEpKey || '';
 let safeZoneOn = Boolean(savedUI.safeZoneOn);
 let coverSafeOn = savedUI.coverSafeOn === undefined ? true : Boolean(savedUI.coverSafeOn);
-let duelBatch = 0;
+let duelBatch = Math.max(0, Number(savedUI.duelBatch) || 0);
 let pushUI = null; // 四端预填进度：{folder, status:'running'|'done'|'failed', text, pct, error}
 let pubAutoSyncTimer = 0;
 let pubSettingsSaveTimer = 0;
@@ -605,7 +605,7 @@ function saveUIState() {
   try {
     localStorage.setItem('qc_wb_tab', tab);
     localStorage.setItem('qc_wb_ui_v1', JSON.stringify({
-      tab, heroEpId, studioEpKey, prepEpKey, safeZoneOn, coverSafeOn,
+      tab, heroEpId, studioEpKey, prepEpKey, safeZoneOn, coverSafeOn, duelBatch,
       radarSub, radarScope, activeBmId, activeTopicId, radarQuery, radarSort, radarView, radarPageSize, radarPage,
       studyScope, studyQuery, studySort, studyView, studyPageSize, studyPage,
       creatorScope, creatorQuery, creatorSort, creatorView, creatorPageSize, creatorPage,
@@ -2221,6 +2221,13 @@ function _savePubDraftSnapshot(d) {
       date: d.date,
       baseTime: d.baseTime,
       jitter: d.jitter,
+      autoSubmit: Boolean(d.autoSubmit),
+      forceReplace: Boolean(d.forceReplace),
+      declaration: d.declaration,
+      enableOriginal: Boolean(d.enableOriginal),
+      xhsAiNote: Boolean(d.xhsAiNote),
+      wxHideLocation: Boolean(d.wxHideLocation),
+      biliPartition: d.biliPartition,
       platforms: d.platforms,
       rolled: d.rolled,
       shifted: d.shifted,
@@ -2266,15 +2273,15 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
       epKey,
       enabled: saved?.enabled !== undefined ? Boolean(saved.enabled) : true,
       date,
-      baseTime: cfg.baseTime,
-      jitter: cfg.jitter,
-      autoSubmit: cfg.autoSubmit,
-      forceReplace: false,
-      declaration: cfg.declaration,
-      enableOriginal: cfg.enableOriginal,
-      xhsAiNote: cfg.xhsAiNote,
-      wxHideLocation: cfg.wxHideLocation,
-      biliPartition: cfg.biliPartition,
+      baseTime: saved?.baseTime && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(saved.baseTime) ? saved.baseTime : cfg.baseTime,
+      jitter: Number.isFinite(Number(saved?.jitter)) ? Math.max(0, Math.min(30, Math.round(Number(saved.jitter)))) : cfg.jitter,
+      autoSubmit: saved?.autoSubmit !== undefined ? Boolean(saved.autoSubmit) : cfg.autoSubmit,
+      forceReplace: Boolean(saved?.forceReplace),
+      declaration: ['personal_opinion', 'ai_generated', 'none'].includes(saved?.declaration) ? saved.declaration : cfg.declaration,
+      enableOriginal: saved?.enableOriginal !== undefined ? Boolean(saved.enableOriginal) : cfg.enableOriginal,
+      xhsAiNote: saved?.xhsAiNote !== undefined ? Boolean(saved.xhsAiNote) : cfg.xhsAiNote,
+      wxHideLocation: saved?.wxHideLocation !== undefined ? Boolean(saved.wxHideLocation) : cfg.wxHideLocation,
+      biliPartition: saved?.biliPartition ? String(saved.biliPartition) : cfg.biliPartition,
       platforms: (saved?.platforms && typeof saved.platforms === 'object')
         ? { xhs: saved.platforms.xhs !== false, dy: saved.platforms.dy !== false, wx: saved.platforms.wx !== false, bili: saved.platforms.bili !== false }
         : { xhs: true, dy: true, wx: true, bili: true },
@@ -8582,10 +8589,11 @@ document.addEventListener('click', async e => {
       return;
     }
     if (btn.dataset.tab) { return switchTab(btn.dataset.tab); }
-    if (btn.dataset.heroEp) { heroEpId = btn.dataset.heroEp; return render(); }
+    if (btn.dataset.heroEp) { heroEpId = btn.dataset.heroEp; saveUIState(); return render(); }
     if (btn.dataset.studioEp) {
       if (pubMetaState.dirty) await flushPubMetaSync({ skipPrediction: true }).catch(() => {});
       studioEpKey = btn.dataset.studioEp;
+      saveUIState();
       return render();
     }
     if (btn.dataset.rsub) { radarSub = btn.dataset.rsub; return render(); }
@@ -9253,7 +9261,7 @@ document.addEventListener('click', async e => {
       case 'close-video-dlg': return closeVideoModal();
       case 'close-lightbox': $('lightbox').close(); return;
       case 'close-modal': $('modal').close(); return;
-      case 'toggle-poster': posterTheme = posterTheme === 'light' ? 'dark' : 'light'; return render();
+      case 'toggle-poster': posterTheme = posterTheme === 'light' ? 'dark' : 'light'; saveUIState(); return render();
       case 'toggle-safe': {
         safeZoneOn = !safeZoneOn;
         saveUIState();
@@ -9297,7 +9305,7 @@ document.addEventListener('click', async e => {
         markPubMetaDirty(false);
         return toast(`封面文案已定稿并写入 ${curEp.plan_file || '策划方案.md'}`);
       }
-      case 'swap-rival': duelBatch += 1; return render();
+      case 'swap-rival': duelBatch += 1; saveUIState(); return render();
       case 'open-import': return showImportModal();
       case 'scroll-top':
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -10086,7 +10094,8 @@ document.addEventListener('input', e => {
   }
   if (e.target.id === 'pubBiliPart' && pubSchedDraft) {
     pubSchedDraft.biliPartition = e.target.value.trim() || '人工智能';
-    persistPubSettingsPatch({ publish_bili_partition: pubSchedDraft.biliPartition });
+    _savePubDraftSnapshot(pubSchedDraft);
+    persistPubSettingsPatch({ publish_bili_partition: pubSchedDraft.biliPartition }, true);
     return;
   }
   if (e.target.id === 'briefInput') {
@@ -10236,18 +10245,20 @@ document.addEventListener('change', async e => {
   }
   if (e.target.id === 'pubDeclSel' && pubSchedDraft) {
     pubSchedDraft.declaration = e.target.value || 'personal_opinion';
-    persistPubSettingsPatch({ publish_declaration: pubSchedDraft.declaration });
+    _savePubDraftSnapshot(pubSchedDraft);
+    persistPubSettingsPatch({ publish_declaration: pubSchedDraft.declaration }, true);
     return;
   }
   if (['pubOptOrig', 'pubOptXhsAi', 'pubOptWxNoLoc', 'pubOptAutoSubmit', 'pubOptForceReplace'].includes(e.target.id) && pubSchedDraft) {
     const on = Boolean(e.target.checked);
     const lbl = e.target.closest('.pub-chip-tog');
     if (lbl) lbl.classList.toggle('is-on', on);
-    if (e.target.id === 'pubOptOrig') { pubSchedDraft.enableOriginal = on; persistPubSettingsPatch({ publish_enable_original: on }); }
-    else if (e.target.id === 'pubOptXhsAi') { pubSchedDraft.xhsAiNote = on; persistPubSettingsPatch({ publish_xhs_ai_note: on }); }
-    else if (e.target.id === 'pubOptWxNoLoc') { pubSchedDraft.wxHideLocation = on; persistPubSettingsPatch({ publish_wx_hide_location: on }); }
-    else if (e.target.id === 'pubOptAutoSubmit') { pubSchedDraft.autoSubmit = on; persistPubSettingsPatch({ publish_auto_submit: on }); }
+    if (e.target.id === 'pubOptOrig') { pubSchedDraft.enableOriginal = on; persistPubSettingsPatch({ publish_enable_original: on }, true); }
+    else if (e.target.id === 'pubOptXhsAi') { pubSchedDraft.xhsAiNote = on; persistPubSettingsPatch({ publish_xhs_ai_note: on }, true); }
+    else if (e.target.id === 'pubOptWxNoLoc') { pubSchedDraft.wxHideLocation = on; persistPubSettingsPatch({ publish_wx_hide_location: on }, true); }
+    else if (e.target.id === 'pubOptAutoSubmit') { pubSchedDraft.autoSubmit = on; persistPubSettingsPatch({ publish_auto_submit: on }, true); }
     else if (e.target.id === 'pubOptForceReplace') { pubSchedDraft.forceReplace = on; }
+    _savePubDraftSnapshot(pubSchedDraft);
     return;
   }
   if (e.target.id === 'bmVideoInput' || e.target.id === 'bmVideoInputRight') {
@@ -10533,6 +10544,40 @@ document.addEventListener('visibilitychange', () => {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('pubTimePop')) _closePubTimePop();
+});
+
+window.addEventListener('beforeunload', () => {
+  saveUIState();
+  if (pubSchedDraft) _savePubDraftSnapshot(pubSchedDraft);
+  if (pubMetaState.dirty) {
+    const actEps = activeEpisodes();
+    const ep = actEps.find(x => `${x.stage}:${x.folder_name}` === studioEpKey) || actEps[0];
+    const titleEl = $('pubTitleIn');
+    const contentEl = $('pubContentIn');
+    const pubTitle = (titleEl ? titleEl.value : (ep?.publish_title || ep?.short_title || '')).trim();
+    if (ep && pubTitle) {
+      const { body: pubBody, hashtags: pubTags } = contentEl
+        ? splitPubContent(contentEl.value)
+        : { body: ep.publish_body || '', hashtags: ep.hashtags || '' };
+      const payload = {
+        stage: ep.stage,
+        folder_name: ep.folder_name,
+        title: pubTitle,
+        body: pubBody,
+        hashtags: pubTags,
+        skip_prediction: true,
+      };
+      if ($('covTitleIn')) payload.cover_title = $('covTitleIn').value;
+      try {
+        fetch('/api/pipeline/save-meta', {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json', 'X-Workbench-Token': window.WORKBENCH_TOKEN },
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      } catch {}
+    }
+  }
 });
 
 document.addEventListener('focusout', e => {
