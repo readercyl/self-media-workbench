@@ -747,17 +747,41 @@ async function watchPushTask(taskId, folder) {
     const res = t.result || {};
     const rows = Array.isArray(res.results) ? res.results : [];
     const schedCnt = rows.filter(r => r.status === 'scheduled').length;
-    const okCnt = rows.filter(r => r.status === 'scheduled' || r.status === 'ok' || r.status === 'warning').length;
-    const warnCnt = rows.filter(r => r.status === 'warning' || r.status === 'draft_exists' || r.status === 'login_required' || r.status === 'error').length;
+    const pureOkCnt = rows.filter(r => r.status === 'ok').length;
+    const errRows = rows.filter(r => r.status === 'error' || r.status === 'login_required');
+    const warnRows = rows.filter(r => r.status === 'warning' || r.status === 'draft_exists');
+    const goodCnt = schedCnt + pureOkCnt;
+    const hasProblem = errRows.length > 0 || warnRows.length > 0;
+    if (rows.length && goodCnt === 0) {
+      const detail = [...errRows, ...warnRows]
+        .map(r => `${r.label || r.platform}：${String(r.message || r.status).slice(0, 60)}`)
+        .join('；');
+      pushUI = { ...pushUI, status: 'failed', pct: 0, error: detail || '各端均未成功，请核对' };
+      paintPush();
+      await loadState();
+      toast(`发布未成功（失败 ${errRows.length} · 待核 ${warnRows.length}）`, 6500, 'error');
+      return;
+    }
+    if (hasProblem) {
+      pushUI = null;
+      await loadState();
+      const parts = [];
+      if (schedCnt) parts.push(`定时 ${schedCnt}`);
+      if (pureOkCnt) parts.push(`已填 ${pureOkCnt}`);
+      if (errRows.length) parts.push(`失败 ${errRows.length}`);
+      if (warnRows.length) parts.push(`待核 ${warnRows.length}`);
+      toast(`部分完成：${parts.join(' · ')}`, 6000, errRows.length ? 'error' : undefined);
+      return;
+    }
     pushUI = { ...pushUI, status: 'done', pct: 100 };
     paintPush();
     await sleep(900);
     pushUI = null;
     await loadState();
     const summary = rows.length
-      ? (schedCnt === rows.length ? `已提交 ${schedCnt}/${rows.length} 端定时发布` : `已处理 ${okCnt}/${rows.length} 端（定时 ${schedCnt} 端）`)
+      ? (schedCnt === rows.length ? `已提交 ${schedCnt}/${rows.length} 端定时发布` : `已填齐 ${goodCnt}/${rows.length} 端`)
       : '处理完成';
-    toast(summary, warnCnt ? 5200 : 3800, warnCnt ? 'warn' : undefined);
+    toast(summary, 3800);
     return;
   }
   toast('预填仍在后台运行，稍后刷新查看', 5200);
@@ -2347,7 +2371,7 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
   const dyShifted = Boolean(d.enabled && k === 'dy' && d.shifted?.dy);
   const timeTxt = d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填';
   const stCls = rec ? (rec.status === 'scheduled' ? 'is-sched' : (rec.status === 'ok' ? 'is-ok' : (rec.status === 'warning' ? 'is-warn' : (rec.status === 'draft_exists' ? 'is-skip' : 'is-err')))) : '';
-  const stTxt = rec ? (rec.status === 'scheduled' ? '已定时' : (rec.status === 'ok' ? '已填' : (rec.status === 'warning' ? '待核' : (rec.status === 'draft_exists' ? '跳过' : '重试')))) : '';
+  const stTxt = rec ? (rec.status === 'scheduled' ? '已定时' : (rec.status === 'ok' ? '已填' : (rec.status === 'warning' ? '待核' : (rec.status === 'draft_exists' ? '跳过' : (rec.status === 'login_required' ? '未登录' : '失败'))))) : '';
   const tileCls = [
     'pub-plat-tile',
     on ? 'is-on' : 'is-off',
@@ -2722,8 +2746,31 @@ function renderStudio() {
 
             <div class="pub-foot">
               <div class="pub-channel">
-                <span class="pub-channel-left"><b id="pubSyncPlan">${h(ep.plan_file || '发布文案.md')}</b><button type="button" id="pubSyncState" class="sync-badge ${syncCls}" data-action="save-pub-meta" title="${h(pubMetaState.error || '改动已自动同步，点击可立即强刷')}">${syncTxt}</button>${ep.scheduled_publish_at ? `<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em>` : (ep.prefill_at ? `<em class="pub-pushed-pill">✓ 已预填 ${h(fmtPushTime(ep.prefill_at))}</em>` : '')}</span>
+                <span class="pub-channel-left"><b id="pubSyncPlan">${h(ep.plan_file || '发布文案.md')}</b><button type="button" id="pubSyncState" class="sync-badge ${syncCls}" data-action="save-pub-meta" title="${h(pubMetaState.error || '改动已自动同步，点击可立即强刷')}">${syncTxt}</button>${(() => {
+                  const pfEntries = ['xhs', 'dy', 'wx', 'bili'].map(k => pfMap[k]).filter(Boolean);
+                  const sCnt = pfEntries.filter(r => r.status === 'scheduled').length;
+                  const oCnt = pfEntries.filter(r => r.status === 'ok').length;
+                  const eCnt = pfEntries.filter(r => r.status === 'error' || r.status === 'login_required').length;
+                  const wCnt = pfEntries.filter(r => r.status === 'warning' || r.status === 'draft_exists').length;
+                  if (ep.scheduled_publish_at && eCnt === 0 && wCnt === 0) return `<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em>`;
+                  if (sCnt > 0 && (eCnt > 0 || wCnt > 0)) return `<em class="pub-warn-pill">成功 ${sCnt} · ${eCnt ? `失败 ${eCnt}` : `待核 ${wCnt}`}</em>`;
+                  if (eCnt > 0) return `<em class="pub-fail-pill">× 失败 ${eCnt}${wCnt ? ` · 待核 ${wCnt}` : ''}</em>`;
+                  if (wCnt > 0) return `<em class="pub-warn-pill">! 待核 ${wCnt} 端</em>`;
+                  if (oCnt > 0) return `<em class="pub-pushed-pill">✓ 已填齐（待提交）</em>`;
+                  return ep.prefill_at ? `<em class="pub-pushed-pill">✓ 已预填 ${h(fmtPushTime(ep.prefill_at))}</em>` : '';
+                })()}</span>
               </div>
+              ${(() => {
+                const issues = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']]
+                  .map(([k, lbl]) => ({ k, lbl, r: pfMap[k] }))
+                  .filter(({ r }) => r && (r.status === 'error' || r.status === 'login_required' || r.status === 'warning' || r.status === 'draft_exists'));
+                if (!issues.length) return '';
+                return `<div class="pub-err-list">${issues.map(({ k, lbl, r }) => {
+                  const isWarn = r.status === 'warning' || r.status === 'draft_exists';
+                  const msg = String(r.message || (Array.isArray(r.warnings) ? r.warnings.join('；') : '') || r.status).trim();
+                  return `<button type="button" class="pub-err-row ${isWarn ? 'is-warn' : ''}" data-action="retry-prefill-one" data-plat="${k}" title="点击单独重试${lbl}"><b>${lbl}：</b>${h(msg)}</button>`;
+                }).join('')}</div>`;
+              })()}
               ${ep.auto_archive_last_error ? `<div class="push-err">自动归档异常：${h(ep.auto_archive_last_error)}</div>` : ''}
               <div class="studio-btn-row">
                 <div id="pushWrap" class="push-wrap">${pushWrapHtml(ep)}</div>
