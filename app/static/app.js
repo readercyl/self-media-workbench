@@ -5280,21 +5280,23 @@ function showPredModelModal() {
   `, 'pred-dlg');
 }
 
+const _isScheduledOrPublished = ep => ep?.stage === 'published' || Boolean(ep?.scheduled_publish_at);
+
 function renderEpisodeCompare(subNav, ctxs) {
   const epNum = ep => Number(ep?.num) || Number(String(ep?.video_id || ep?.folder_name || '').match(/\d+/)?.[0]) || 0;
   const eps = [...allEpisodes()]
-    .filter(ep => ep.stage === 'published')
+    .filter(_isScheduledOrPublished)
     .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
   if (!eps.length) {
-    return subNav + `<div class="card" style="text-align:center;padding:46px 20px;color:var(--muted)">暂无已发布作品可对照</div>`;
+    return subNav + `<div class="card" style="text-align:center;padding:46px 20px;color:var(--muted)">暂无已定时或已发布作品可对照</div>`;
   }
   const dashMap = new Map((state.dashboard?.videos || []).map(v => [v.id, v]));
-  const stageBadge = st => st === 'published' ? ['已发布', 'green'] : st === 'ready' ? ['待发布', 'blue'] : ['生产中', 'amber'];
+  const stageBadge = ep => ep.stage === 'published' ? ['已发布', 'green'] : (ep.scheduled_publish_at ? ['已定时', 'blue'] : (ep.stage === 'ready' ? ['待发布', 'blue'] : ['生产中', 'amber']));
 
   const profileMapsMemo = buildTokenizedProfileMaps();
   const rowsHtml = eps.map(ep => {
     const epKey = `${ep.stage}:${ep.folder_name}`;
-    const [stLbl, stCls] = stageBadge(ep.stage);
+    const [stLbl, stCls] = stageBadge(ep);
     const { items: benchList, regBench } = buildEpisodeCompareBenchmarks(ep, ctxs);
     const myCover = ep.cover_urls?.['3x4'] || ep.cover_url || '';
     const myTitle = ep.publish_title || ep.short_title || ep.folder_name;
@@ -5334,7 +5336,9 @@ function renderEpisodeCompare(subNav, ctxs) {
       ? `<div class="cmp-meta"><span>红 ${compact(vidStat.xhs?.views)} · 抖 ${vidStat.dy ? compact(vidStat.dy.plays) : '—'} · 视 ${vidStat.wx ? compact(vidStat.wx.plays) : '—'}${vidStat.bili ? ` · B ${compact(vidStat.bili.plays)}` : ''}</span></div>`
       : (ep.stage === 'published'
           ? `<div class="cmp-meta"><span>${h(ep.publish_date || ep.date_str || '近期')} · 待采集</span></div>`
-          : (ep.publish_date || ep.date_str ? `<div class="cmp-meta"><span>日期 ${h(ep.publish_date || ep.date_str)}</span></div>` : ''));
+          : (ep.scheduled_publish_at
+              ? `<div class="cmp-meta"><span>⏱ 定发 ${h(fmtPushTime(ep.scheduled_publish_at))}</span></div>`
+              : (ep.publish_date || ep.date_str ? `<div class="cmp-meta"><span>日期 ${h(ep.publish_date || ep.date_str)}</span></div>` : '')));
 
     const canDelete = Boolean(ep.can_delete ?? (ep.stage === 'producing' && !ep.scheduled_publish_at && !ep.prefill_at && !ep.assets?.video && !ep.assets?.cover && !ep.assets?.has_footage && !ep.assets?.has_plan && !ep.assets?.has_bench));
     const myCardHtml = `<article class="cmp-card cmp-my-card">
@@ -5349,7 +5353,9 @@ function renderEpisodeCompare(subNav, ctxs) {
         <div class="cmp-acts">
           ${ep.video_url ? (() => { const myDur = getCachedEpDurText(ep.video_url); return `<span class="cmp-dur-pill" data-ep-dur="${h(ep.video_url)}" title="成片时长" style="${myDur ? '' : 'display:none'}">${h(myDur)}</span><button type="button" class="btn btn-sm is-play" data-cmp-play-my="${h(epKey)}">▶ 播成片</button>`; })() : ''}
           <button type="button" class="btn btn-sm" data-cmp-link-bm="${h(ep.video_id)}">+ 关联</button>
-          ${ep.stage === 'published' ? `<button type="button" class="btn btn-sm" data-jump-lab="${h(ep.video_id)}">数据 ›</button>` : ''}
+          ${ep.stage === 'published'
+            ? `<button type="button" class="btn btn-sm" data-jump-lab="${h(ep.video_id)}">数据 ›</button>`
+            : `<button type="button" class="btn btn-sm" data-jump-studio="${h(epKey)}">审批 ›</button>`}
           ${canDelete ? `<button type="button" class="btn btn-sm del-btn" data-delete-empty-ep="${h(ep.folder_name)}" data-stage="${h(ep.stage)}" data-vid="${h(ep.video_id)}">删除</button>` : ''}
         </div>
       </div>
@@ -5419,7 +5425,7 @@ function renderTopics() {
   })();
   const allEps = allEpisodes();
 
-  const pubEpsCnt = allEps.filter(ep => ep.stage === 'published').length;
+  const pubEpsCnt = allEps.filter(_isScheduledOrPublished).length;
   const prepEps = activeEpisodes();
   const subNav = `<div class="bench-head">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
