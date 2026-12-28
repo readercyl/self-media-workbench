@@ -1689,10 +1689,55 @@ def prefill_publish_pages(
     if not PUBLISH_PREFILL_SCRIPT.is_file():
         raise ValueError(f"缺少预填脚本：{PUBLISH_PREFILL_SCRIPT.name}")
 
+    # 前置只读查重：正式上传/新建前先查各平台作品管理列表，已有本期定时/发布记录直接跳过并同步状态
+    if skip_scheduled and not force_replace and target_plats and VERIFY_SCHEDULED_SCRIPT.is_file():
+        if progress_cb:
+            progress_cb("正在查重：核对各平台是否已有本期定时…", 5)
+        try:
+            ver = verify_scheduled_platforms(
+                data_root,
+                stage=stage,
+                folder_name=folder.name,
+                title=pub_title,
+                platforms=list(target_plats),
+            )
+            if ver.get("folder_name") and ver["folder_name"] != folder_name:
+                folder_name = ver["folder_name"]
+                folder = _resolve_episode_dir(data_root, ver.get("stage") or "ready", folder_name)
+                assets = _find_episode_assets(folder)
+            ver_rows = ver.get("results") or []
+            existing_set = set()
+            for vr in ver_rows:
+                pk = str(vr.get("platform") or "").strip()
+                if pk and (vr.get("status") == "scheduled" or (vr.get("found") and vr.get("scheduled_at"))):
+                    existing_set.add(pk)
+                    skipped_results.append({
+                        "platform": pk,
+                        "label": str(vr.get("label") or dict(PUBLISH_PLATFORMS).get(pk, pk)),
+                        "status": str(vr.get("status") or "warning"),
+                        "scheduled_at": str(vr.get("scheduled_at") or ""),
+                        "reused_tab": False,
+                        "video_reused": True,
+                        "warnings": [] if vr.get("status") == "scheduled" else [str(vr.get("message") or "")],
+                        "message": str(vr.get("message") or "后台已有本期作品，已跳过防重复新建"),
+                    })
+            if existing_set:
+                target_plats = [p for p in target_plats if p not in existing_set]
+                if not target_plats:
+                    return {
+                        "status": "success",
+                        "folder": folder_name,
+                        "platforms": [],
+                        "skipped_scheduled": True,
+                        "results": skipped_results,
+                    }
+        except Exception:
+            pass
+
     video_path = folder / assets["video"]["name"]
     cov_43 = ensure_4x3_cover(data_root, folder_name, cov_169, cov_43_orig) if "dy" in target_plats else cov_43_orig
     if progress_cb:
-        progress_cb("正在准备素材与检查已开标签页…", 8)
+        progress_cb("正在准备素材与检查已开标签页…", 10)
 
     ai_dir = data_root / ".ai"
     ai_dir.mkdir(parents=True, exist_ok=True)
