@@ -28,6 +28,7 @@ const WX_HIDE_LOCATION = cfg.wxHideLocation !== false;
 const BILI_PARTITION = String(cfg.biliPartition || "人工智能").trim();
 const BILI_DESC = String(cfg.biliDesc || "").trim();
 const SCHEDULE_AT = String(cfg.scheduleAt || "").trim(); // "YYYY-MM-DD HH:MM" or ""
+const PLATFORM_SCHEDULES = (cfg.platformSchedules && typeof cfg.platformSchedules === "object") ? cfg.platformSchedules : {};
 const AUTO_SUBMIT = Boolean(cfg.autoSubmit) && Boolean(SCHEDULE_AT);
 const PROGRESS_PATH = String(cfg.progressPath || "");
 const DEDICATED_SPACE_NAME = "ai-media-publish-prefill";
@@ -111,13 +112,22 @@ function resolveWechatTitleAndDesc(rawTitle, rawBody, tagLine) {
 }
 
 function computeScheduleForPlatform(baseStr, platKey) {
-  const m = String(baseStr || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
-  if (!m) return null;
-  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0, 0);
-  if (!Number.isFinite(dt.getTime())) return null;
-  // 18:30 左右允许小幅错峰
-  const offsetMap = { xhs: 2, dy: -1, wx: -1, bili: -5 };
-  dt.setMinutes(dt.getMinutes() + (offsetMap[platKey] || 0));
+  const overrideRaw = String(PLATFORM_SCHEDULES[platKey] || "").replace("T", " ").trim().slice(0, 16);
+  const om = overrideRaw.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/);
+  let dt = null;
+  if (om) {
+    dt = new Date(Number(om[1]), Number(om[2]) - 1, Number(om[3]), Number(om[4]), Number(om[5]), 0, 0);
+    if (!Number.isFinite(dt.getTime())) dt = null;
+  }
+  if (!dt) {
+    const m = String(baseStr || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
+    if (!m) return null;
+    dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0, 0);
+    if (!Number.isFinite(dt.getTime())) return null;
+    // 默认小幅错峰
+    const offsetMap = { xhs: 2, dy: -1, wx: -1, bili: -5 };
+    dt.setMinutes(dt.getMinutes() + (offsetMap[platKey] || 0));
+  }
   if (platKey === "bili") {
     const mins = dt.getMinutes();
     dt.setMinutes(Math.floor(mins / 5) * 5);

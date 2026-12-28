@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import random
 import re
 import shutil
 import struct
@@ -1430,6 +1431,70 @@ def _split_hashtags(raw: str) -> List[str]:
     return tags
 
 
+def compute_platform_schedules(
+    schedule_at: str,
+    jitter: int = 0,
+    platform_schedules: Optional[Dict[str, str]] = None,
+    platforms: Optional[List[str]] = None,
+) -> Dict[str, str]:
+    """Compute per-platform scheduled timestamps (YYYY-MM-DD HH:MM) with optional random jitter."""
+    out: Dict[str, str] = {}
+    targets = [p for p in (platforms or [k for k, _ in PUBLISH_PLATFORMS]) if p in VALID_PUBLISH_PLATFORMS]
+    provided = platform_schedules if isinstance(platform_schedules, dict) else {}
+    dt_re = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$")
+
+    def _fmt_dt(dt_obj: datetime.datetime, plat: str) -> str:
+        if plat == "bili":
+            dt_obj = dt_obj.replace(minute=(dt_obj.minute // 5) * 5, second=0, microsecond=0)
+        return dt_obj.strftime("%Y-%m-%d %H:%M")
+
+    base_clean = str(schedule_at or "").replace("T", " ").strip()[:16]
+    m_base = dt_re.match(base_clean)
+    base_dt: Optional[datetime.datetime] = None
+    if m_base:
+        try:
+            base_dt = datetime.datetime(
+                int(m_base.group(1)), int(m_base.group(2)), int(m_base.group(3)),
+                int(m_base.group(4)), int(m_base.group(5)),
+            )
+        except ValueError:
+            base_dt = None
+
+    j = max(0, min(30, int(jitter or 0)))
+    default_offsets = {"xhs": 2, "dy": -1, "wx": -1, "bili": -5}
+    used_mins = set()
+    for p in targets:
+        raw_ov = str(provided.get(p) or "").replace("T", " ").strip()[:16]
+        m_ov = dt_re.match(raw_ov)
+        if m_ov:
+            try:
+                ov_dt = datetime.datetime(
+                    int(m_ov.group(1)), int(m_ov.group(2)), int(m_ov.group(3)),
+                    int(m_ov.group(4)), int(m_ov.group(5)),
+                )
+                out[p] = _fmt_dt(ov_dt, p)
+                used_mins.add(out[p])
+                continue
+            except ValueError:
+                pass
+        if not base_dt:
+            continue
+        if j > 0:
+            pick = base_dt + datetime.timedelta(minutes=random.randint(-j, j))
+            # Best-effort stagger if two platforms collide on the same minute
+            for _ in range(8):
+                cand = _fmt_dt(pick, p)
+                if cand not in used_mins:
+                    break
+                pick = base_dt + datetime.timedelta(minutes=random.randint(-j, j))
+            out[p] = _fmt_dt(pick, p)
+        else:
+            pick = base_dt + datetime.timedelta(minutes=default_offsets.get(p, 0))
+            out[p] = _fmt_dt(pick, p)
+        used_mins.add(out[p])
+    return out
+
+
 def prefill_publish_pages(
     data_root: Path,
     stage: str,
@@ -1446,6 +1511,8 @@ def prefill_publish_pages(
     bili_partition: str = "人工智能",
     bili_desc: str = "",
     schedule_at: str = "",
+    schedule_jitter: int = 0,
+    platform_schedules: Optional[Dict[str, str]] = None,
     auto_submit: bool = False,
     progress_cb=None,
     force: bool = False,
@@ -1494,6 +1561,13 @@ def prefill_publish_pages(
     os.close(prog_fd)
     prog_path = Path(prog_name)
 
+    clean_sched_at = str(schedule_at or "").replace("T", " ").strip()[:16]
+    resolved_scheds = compute_platform_schedules(
+        clean_sched_at,
+        jitter=int(schedule_jitter or 0),
+        platform_schedules=platform_schedules,
+        platforms=target_plats,
+    ) if clean_sched_at else {}
     cfg = {
         "platforms": target_plats,
         "profileId": "Profile 1",
@@ -1512,7 +1586,9 @@ def prefill_publish_pages(
         "wxHideLocation": bool(wx_hide_location),
         "biliPartition": str(bili_partition or "人工智能").strip(),
         "biliDesc": str(bili_desc or "").strip(),
-        "scheduleAt": str(schedule_at or "").replace("T", " ").strip()[:16],
+        "scheduleAt": clean_sched_at,
+        "scheduleJitter": max(0, min(30, int(schedule_jitter or 0))),
+        "platformSchedules": resolved_scheds,
         "autoSubmit": bool(auto_submit),
         "progressPath": str(prog_path),
     }

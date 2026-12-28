@@ -1502,7 +1502,7 @@ def serve(root, port=0, builder=None, workspace=None):
                         cover_title=cov_title_arg,
                         confirm_cover=cov_confirm_arg,
                     )
-                    if st in ("producing", "ready"):
+                    if st in ("producing", "ready") and not bool(payload.get("skip_prediction", False)):
                         vid = _extract_video_id_from_folder(fname, res)
                         if vid:
                             manager.submit("prediction_run", {"video_id": vid, "force": True, "use_llm": True})
@@ -1547,6 +1547,8 @@ def serve(root, port=0, builder=None, workspace=None):
                         "bili_partition": str(payload.get("bili_partition") or "人工智能").strip(),
                         "bili_desc": str(payload.get("bili_desc") or "").strip(),
                         "schedule_at": str(payload.get("schedule_at") or "").strip(),
+                        "schedule_jitter": max(0, min(30, int(payload.get("schedule_jitter") or 0))),
+                        "platform_schedules": payload.get("platform_schedules") if isinstance(payload.get("platform_schedules"), dict) else {},
                         "auto_submit": bool(payload.get("auto_submit", False)),
                         "force": force_push,
                     })}, 202)
