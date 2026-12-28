@@ -87,28 +87,14 @@ function sanitizeWechatShortTitle(raw) {
 }
 
 function resolveWechatTitleAndDesc(rawTitle, rawBody, tagLine) {
-  let wxShortTitle = sanitizeWechatShortTitle(rawTitle);
+  // 视频号短标题一律留空，完整标题（及可选正文）与话题隔一行写入视频介绍
+  const fullTitle = String(rawTitle || "").trim();
   let descBody = String(rawBody || "").trim();
-  let usedFallbackToDesc = false;
-  if (wxShortTitle.length > 16) {
-    // 超 16 字时先去掉空格重试（如「一百年后 如果 AI 是唯一记得你的人」→ 16 字）
-    const compact = wxShortTitle.replace(/\s+/g, "");
-    if (compact.length <= 16) {
-      wxShortTitle = compact;
-    } else {
-      // 仍超 16 字则短标题留空，把完整标题写进视频介绍，隔一行接话题
-      wxShortTitle = "";
-      usedFallbackToDesc = true;
-      const fullTitle = String(rawTitle || "").trim();
-      if (fullTitle && !descBody.includes(fullTitle)) {
-        descBody = [fullTitle, descBody].filter(Boolean).join("\n");
-      }
-    }
+  if (fullTitle && !descBody.includes(fullTitle)) {
+    descBody = [fullTitle, descBody].filter(Boolean).join("\n");
   }
-  const fullDesc = usedFallbackToDesc
-    ? [descBody, tagLine].filter(Boolean).join("\n\n")
-    : [descBody, tagLine].filter(Boolean).join("\n");
-  return { wxShortTitle, fullDesc, usedFallbackToDesc };
+  const fullDesc = [descBody, tagLine].filter(Boolean).join("\n\n");
+  return { wxShortTitle: "", fullDesc, usedFallbackToDesc: true };
 }
 
 function computeScheduleForPlatform(baseStr, platKey) {
