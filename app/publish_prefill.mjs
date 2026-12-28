@@ -86,15 +86,41 @@ function sanitizeWechatShortTitle(raw) {
   return s;
 }
 
+function buildWechatShortTitle(rawTitle) {
+  let s = sanitizeWechatShortTitle(rawTitle);
+  if (!s) return "";
+  if (s.length <= 16) return s;
+  // 第 1 步：去空格
+  const compact = s.replace(/\s+/g, "");
+  if (compact.length <= 16) return compact;
+  // 第 2 步：按影响原意最小顺序去掉常见填充词/尾标点，压到 ≤16 字
+  let cur = compact.replace(/[？?：:]+$/g, "");
+  if (cur.length <= 16) return cur;
+  const fillers = ["其实", "到底", "真的", "一个", "这个", "那个", "一下", "如果", "只要", "就是", "还是", "而且", "然后", "的", "了", "呢", "吗", "啊", "吧"];
+  for (const w of fillers) {
+    if (cur.length <= 16) break;
+    if (cur.includes(w)) {
+      const next = cur.replace(w, "");
+      if (next.length >= 6) cur = next;
+    }
+  }
+  if (cur.length <= 16) return cur;
+  // 第 3 步：仍超 16 字则按字符截断到 16 字（尽量不截断末尾英文词中间）
+  const cut = cur.slice(0, 16);
+  const cleanCut = cut.replace(/[A-Za-z0-9]+$/, (m, offset) => (offset >= 10 && /[A-Za-z0-9]/.test(cur[16] || "") ? "" : m)).trim();
+  return (cleanCut.length >= 6 ? cleanCut : cut).slice(0, 16);
+}
+
 function resolveWechatTitleAndDesc(rawTitle, rawBody, tagLine) {
-  // 视频号短标题一律留空，完整标题（及可选正文）与话题隔一行写入视频介绍
+  // 视频号短标题按原意精简到 ≤16 字；视频介绍保留完整标题（如有精简或正文）并隔一行接前 5 个话题
   const fullTitle = String(rawTitle || "").trim();
+  const wxShortTitle = buildWechatShortTitle(fullTitle);
   let descBody = String(rawBody || "").trim();
-  if (fullTitle && !descBody.includes(fullTitle)) {
+  if (fullTitle && wxShortTitle !== fullTitle && !descBody.includes(fullTitle)) {
     descBody = [fullTitle, descBody].filter(Boolean).join("\n");
   }
   const fullDesc = [descBody, tagLine].filter(Boolean).join("\n\n");
-  return { wxShortTitle: "", fullDesc, usedFallbackToDesc: true };
+  return { wxShortTitle, fullDesc, usedFallbackToDesc: wxShortTitle !== fullTitle };
 }
 
 function computeScheduleForPlatform(baseStr, platKey) {
