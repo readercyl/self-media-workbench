@@ -2629,7 +2629,7 @@ function renderStudio() {
         <div class="video-stage">
           <div id="phoneFrame" class="phone-frame" data-action="toggle-play">
             ${ep.video_url
-              ? `<video id="studioVideo" preload="metadata" playsinline disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback" src="${h(ep.video_url)}" poster="${h(c3x4)}"></video>`
+              ? `<video id="studioVideo" preload="metadata" playsinline disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback" src="${h(ep.video_url)}#t=0.05"></video>`
               : '<div class="cover-empty" style="color:#94a3b8;height:100%">未导出 MP4</div>'}
             <div class="safe-overlay ${safeZoneOn ? 'on' : ''}">
               <div class="safe-l"></div><div class="safe-r"></div>
@@ -8045,8 +8045,8 @@ function openStudioVideoModal(ep, opts = {}) {
   const cu = ep.cover_urls || {};
   openVideoModal({
     title: `${ep.video_id} · 视频审核`,
-    videoUrl: ep.video_url,
-    poster: cu['3x4'] || ep.cover_url || '',
+    videoUrl: `${ep.video_url}#t=0.05`,
+    poster: '',
     sourceKey: 'studio',
     showSafeZone: true,
     ...opts,
