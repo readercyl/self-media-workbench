@@ -1792,7 +1792,15 @@ function humanizePublishError(err, label) {
 const results = [];
 const spaceObjs = [];
 let createdSpace = null;
+let createdSpaceId = null;
 const keptLabelsBySpace = new Map();
+
+function markTabKeep(spaceId, label) {
+  if (spaceId == null || !label) return;
+  const arr = keptLabelsBySpace.get(spaceId) || [];
+  if (!arr.includes(label)) arr.push(label);
+  keptLabelsBySpace.set(spaceId, arr);
+}
 
 try {
   await emitProgress("正在扫描 ego lite 已打开标签页…", 12);
@@ -1807,8 +1815,12 @@ try {
     } catch (e) {
       continue;
     }
-    spaceObjs.push({ id: s.id, name: s.name || "", ownership: s.ownership, task });
-    if (s.name === DEDICATED_SPACE_NAME) createdSpace = task;
+    const sid = s.id;
+    spaceObjs.push({ id: sid, name: s.name || "", ownership: s.ownership, task, touched: false });
+    if (s.name === DEDICATED_SPACE_NAME) {
+      createdSpace = task;
+      createdSpaceId = sid;
+    }
     let tabs = [];
     try { tabs = await task.tabs(); } catch (e) {}
     for (const tb of tabs) {
@@ -1819,7 +1831,7 @@ try {
         const isPub = meta.isPublishUrl(u);
         const cur = foundTabs[pk];
         if (!cur || (!cur.isPublish && isPub)) {
-          foundTabs[pk] = { spaceId: s.id, ownership: s.ownership, label: tb.label, url: u, isPublish: isPub, task };
+          foundTabs[pk] = { spaceId: sid, ownership: s.ownership, label: tb.label, url: u, isPublish: isPub, task };
         }
       }
     }
@@ -1840,22 +1852,21 @@ try {
       if (hit && hit.label) {
         reused = true;
         page = hit.task.page(hit.label);
-        if (hit.ownership !== "user") {
-          const arr = keptLabelsBySpace.get(hit.spaceId) || [];
-          if (!arr.includes(hit.label)) arr.push(hit.label);
-          keptLabelsBySpace.set(hit.spaceId, arr);
-        }
+        markTabKeep(hit.spaceId, hit.label);
+        const spRec = spaceObjs.find(x => x.id === hit.spaceId);
+        if (spRec) spRec.touched = true;
       } else {
         if (!createdSpace) {
           createdSpace = await createTaskSpace(DEDICATED_SPACE_NAME, { profileId: PROFILE_ID });
-          spaceObjs.push({ id: createdSpace.spaceId, name: DEDICATED_SPACE_NAME, ownership: "agent", task: createdSpace });
+          createdSpaceId = createdSpace.spaceId ?? createdSpace.id;
+          spaceObjs.push({ id: createdSpaceId, name: DEDICATED_SPACE_NAME, ownership: "agent", task: createdSpace, touched: true });
           page = createdSpace.page("p1");
         } else {
           page = await createdSpace.newPage();
+          const spRec = spaceObjs.find(x => x.id === createdSpaceId);
+          if (spRec) spRec.touched = true;
         }
-        const arr = keptLabelsBySpace.get(createdSpace.spaceId) || [];
-        if (page.label && !arr.includes(page.label)) arr.push(page.label);
-        keptLabelsBySpace.set(createdSpace.spaceId, arr);
+        markTabKeep(createdSpaceId, page.label);
       }
 
       const r = await HANDLERS[pk](page);
@@ -1888,8 +1899,15 @@ try {
 } finally {
   for (const sp of spaceObjs) {
     try {
-      const keep = sp.ownership === "user" ? [] : (keptLabelsBySpace.get(sp.id) || []);
-      await sp.task.finish({ keep });
+      // 严禁关闭任何发布页：凡是本轮使用过或专用空间里的标签页，无论 ownership 为何一律全部 keep！
+      const keepSet = new Set(keptLabelsBySpace.get(sp.id) || []);
+      if (sp.touched || sp.name === DEDICATED_SPACE_NAME) {
+        const curTabs = await sp.task.tabs().catch(() => []);
+        for (const tb of curTabs) {
+          if (tb?.label) keepSet.add(tb.label);
+        }
+      }
+      await sp.task.finish({ keep: sp.touched || sp.name === DEDICATED_SPACE_NAME ? [...keepSet] : [] });
     } catch (e) {}
   }
 }
