@@ -2384,6 +2384,8 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
   const lockedFull = isScheduled && rec?.scheduled_at ? String(rec.scheduled_at).replace('T', ' ').slice(0, 16) : '';
   const full = lockedFull || d.rolled[k] || '';
   const dyShifted = Boolean(!isScheduled && d.enabled && k === 'dy' && d.shifted?.dy);
+  const xhsDt = (!isScheduled && d.enabled && k === 'xhs') ? _parseLocalDT(full) : null;
+  const xhsPlatformShift = Boolean(xhsDt && xhsDt.getTime() < Date.now() + 65 * 60 * 1000);
   const timeTxt = (isScheduled && lockedFull)
     ? (lockedFull.slice(0, 10) !== d.date ? `${lockedFull.slice(5, 10)} ${lockedFull.slice(11, 16)}` : lockedFull.slice(11, 16))
     : (d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填');
@@ -2392,12 +2394,13 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
   const tileCls = [
     'pub-plat-tile',
     on ? 'is-on' : 'is-off',
-    (!isScheduled && on && dyShifted) ? 'is-shifted' : '',
+    (!isScheduled && on && (dyShifted || xhsPlatformShift)) ? 'is-shifted' : '',
     rec?.status === 'error' ? 'is-err' : '',
   ].filter(Boolean).join(' ');
   const tipParts = [
     isScheduled && lockedFull ? `已定时 ${lockedFull}` : (d.enabled && full ? `预计 ${full}` : ''),
     dyShifted ? '原定不足 2 小时，已自动顺延至当前 2 小时后' : '',
+    xhsPlatformShift ? '小红书定时不足 1 小时，平台会自动顺延约 1 小时' : '',
     rec?.account ? `@${rec.account}` : '',
     rec?.message ? humanizePrefillMsg(rec.message, lbl) : '',
   ].filter(Boolean);
@@ -2408,7 +2411,7 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
     </div>
     <div class="pub-plat-row2">
       <span class="pub-plat-time">${h(timeTxt)}</span>
-      ${dyShifted ? '<span class="pub-shift-pill">已顺延</span>' : ''}
+      ${dyShifted ? '<span class="pub-shift-pill">已顺延</span>' : (xhsPlatformShift ? '<span class="pub-shift-pill">约1h顺延</span>' : '')}
     </div>
   </div>`;
 }

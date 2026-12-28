@@ -301,67 +301,79 @@ async function prefillXhs(page) {
   } else if (initInfo.hasReupload && !FORCE_REPLACE) {
     return { status: "draft_exists", account: initInfo.account, warnings, message: "小红书发布页已有其他视频，已跳过防覆盖" };
   } else if (!initInfo.hasReupload) {
-    // 老板规定：小红书先查草稿箱，有同名/同时长草稿直接「编辑」复用核对，不新建重复上传
-    const draftBoxInfo = await page.evaluate(() => {
-      const btn = [...document.querySelectorAll("button,div,span,a")].find(e =>
-        /^草稿箱\([1-9]\d*\)$/.test((e.innerText || "").trim()) && e.getBoundingClientRect().width > 0
-      );
-      if (!btn) return null;
-      const r = btn.getBoundingClientRect();
-      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), txt: btn.innerText.trim() };
-    });
-    if (draftBoxInfo) {
-      await page.mouse.click(draftBoxInfo.x, draftBoxInfo.y, { label: "open XHS draft box" });
-      const drawerReady = await waitUntil(async () => {
-        const s = await page.snapshot({ scope: "full_page" }).catch(() => "");
-        return /视频笔记\(\d+\)/.test(s) ? s : null;
-      }, 4500, 350);
-      if (drawerReady) {
-        const normTxt = s => String(s || "").replace(/[\s,，｜|!！?？：:]+/g, "").toLowerCase();
-        const targetNorm = normTxt(TITLE);
-        const matchEdit = await page.evaluate(({ tNorm, targetDur }) => {
-          const norm = s => String(s || "").replace(/[\s,，｜|!！?？：:]+/g, "").toLowerCase();
-          const parseDur = s => {
-            const m = String(s || "").match(/(\d+):(\d{2})/);
-            return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-          };
-          const editBtns = [...document.querySelectorAll("button,div,span,a")].filter(e =>
-            e.children.length === 0 && (e.innerText || "").trim() === "编辑" && e.getBoundingClientRect().width > 0
-          );
-          for (const eb of editBtns) {
-            let card = eb.parentElement;
-            for (let up = 0; up < 5 && card; up++) {
-              const txt = (card.innerText || "").replace(/\s+/g, " ").trim();
-              if (txt.includes("保存于") || txt.includes("删除")) break;
-              card = card.parentElement;
-            }
-            const cardTxt = (card?.innerText || "").replace(/\s+/g, " ").trim();
-            const cNorm = norm(cardTxt);
-            const dur = parseDur(cardTxt);
-            const titleHit = tNorm && (cNorm.includes(tNorm) || (tNorm.length >= 6 && cNorm.includes(tNorm.slice(0, 6))));
-            const durHit = targetDur != null && targetDur > 0 && dur != null && Math.abs(dur - targetDur) <= 2.5;
-            if (titleHit || durHit) {
-              const r = eb.getBoundingClientRect();
-              return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), matchedBy: titleHit ? "title" : "duration" };
-            }
+    // 老板规定：小红书先查草稿箱，有同名/同时长草稿直接「编辑」复用核对，不新建重复上传（多条重复时优先选较早那条）
+    const drawerAlreadyOpen = await page.evaluate(() => Boolean(document.querySelector(".d-drawer")));
+    if (!drawerAlreadyOpen) {
+      const draftBoxInfo = await page.evaluate(() => {
+        const btn = document.querySelector(".header-draft") || [...document.querySelectorAll("button,div,span,a")].find(e =>
+          /^草稿箱\([1-9]\d*\)$/.test((e.innerText || "").trim()) && e.getBoundingClientRect().width > 0
+        );
+        if (!btn) return null;
+        const txt = (btn.innerText || "").trim();
+        if (!/[1-9]/.test(txt)) return null;
+        const r = btn.getBoundingClientRect();
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), txt };
+      });
+      if (draftBoxInfo) {
+        await page.mouse.click(draftBoxInfo.x, draftBoxInfo.y, { label: "open XHS draft box" });
+      }
+    }
+    const drawerReady = await waitUntil(async () => {
+      const ok = await page.evaluate(() => Boolean(document.querySelector(".d-drawer") && /视频笔记\(\d+\)/.test(document.querySelector(".d-drawer")?.innerText || "")));
+      return ok ? true : null;
+    }, 5000, 350);
+    if (drawerReady) {
+      const targetNorm = String(TITLE || "").replace(/[\s,，｜|!！?？：:]+/g, "").toLowerCase();
+      const matchEdit = await page.evaluate(({ tNorm, targetDur }) => {
+        const norm = s => String(s || "").replace(/[\s,，｜|!！?？：:]+/g, "").toLowerCase();
+        const parseDur = s => {
+          const m = String(s || "").match(/(\d+):(\d{2})/);
+          return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+        };
+        const parseSavedAt = s => {
+          const m = String(s || "").match(/保存于\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
+          return m ? m[1] : "9999-99-99 99:99:99";
+        };
+        const scope = document.querySelector(".d-drawer") || document;
+        const editBtns = [...scope.querySelectorAll("button,div,span,a")].filter(e =>
+          e.children.length === 0 && (e.innerText || "").trim() === "编辑" && e.getBoundingClientRect().width > 0
+        );
+        const matches = [];
+        for (const eb of editBtns) {
+          let card = eb.parentElement;
+          for (let up = 0; up < 6 && card; up++) {
+            const txt = (card.innerText || "").replace(/\s+/g, " ").trim();
+            if (txt.includes("保存于") || txt.includes("删除")) break;
+            card = card.parentElement;
           }
-          return null;
-        }, { tNorm: targetNorm, targetDur: VIDEO_DURATION });
-        if (matchEdit) {
-          await page.mouse.click(matchEdit.x, matchEdit.y, { label: "edit matched XHS draft" });
-          const editedReady = await waitUntil(async () => {
-            return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
-          }, 15000, 500);
-          if (editedReady) {
-            reusedVideo = true;
-            reusedFromDraftBox = true;
-            await page.waitForTimeout(800);
+          const cardTxt = (card?.innerText || "").replace(/\s+/g, " ").trim();
+          const cNorm = norm(cardTxt);
+          const dur = parseDur(cardTxt);
+          const titleHit = tNorm && (cNorm.includes(tNorm) || (tNorm.length >= 6 && cNorm.includes(tNorm.slice(0, 6))));
+          const durHit = targetDur != null && targetDur > 0 && dur != null && Math.abs(dur - targetDur) <= 2.5;
+          if (titleHit || durHit) {
+            const r = eb.getBoundingClientRect();
+            matches.push({ x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), savedAt: parseSavedAt(cardTxt) });
           }
-        } else {
-          // 未命中草稿则关闭抽屉继续新建上传
-          await page.keyboard.press("Escape").catch(() => {});
-          await page.waitForTimeout(300);
         }
+        if (!matches.length) return null;
+        // 多条匹配时优先编辑保存时间较早的那条
+        matches.sort((a, b) => a.savedAt.localeCompare(b.savedAt));
+        return matches[0];
+      }, { tNorm: targetNorm, targetDur: VIDEO_DURATION });
+      if (matchEdit) {
+        await page.mouse.click(matchEdit.x, matchEdit.y, { label: "edit matched XHS draft" });
+        const editedReady = await waitUntil(async () => {
+          return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
+        }, 15000, 500);
+        if (editedReady) {
+          reusedVideo = true;
+          reusedFromDraftBox = true;
+          await page.waitForTimeout(800);
+        }
+      } else {
+        await page.keyboard.press("Escape").catch(() => {});
+        await page.waitForTimeout(300);
       }
     }
     if (!reusedVideo) {
@@ -557,8 +569,10 @@ async function prefillXhs(page) {
     }
   }
 
-  // 5. 定时发布（真实键盘输入 + 回读核验，绝不点击底部提交按钮！）
+  // 5. 定时发布（兼容小红书 <1 小时自动顺延至约 1 小时后，绝不误报警告）
   const sched = computeScheduleForPlatform(SCHEDULE_AT, "xhs");
+  let effectiveXhsSchedFull = sched ? sched.full : "";
+  let effectiveXhsSchedTime = sched ? sched.time : "";
   if (sched) {
     try {
       const swState = await page.evaluate(() => {
@@ -598,7 +612,24 @@ async function prefillXhs(page) {
           await page.waitForTimeout(300);
         }
         const dtAfter = await page.evaluate(() => [...document.querySelectorAll("input.d-text")].find(e => /^\d{4}-\d{2}-\d{2}/.test(e.value || ""))?.value || "");
-        if (!dtAfter.includes(sched.time)) {
+        const parseLocalMs = s => {
+          const m = String(s || "").match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+          return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime() : NaN;
+        };
+        const afterMs = parseLocalMs(dtAfter);
+        const diffTargetMin = Number.isFinite(afterMs) ? (afterMs - sched.ts) / 60000 : NaN;
+        const leadNowMin = Number.isFinite(afterMs) ? (afterMs - Date.now()) / 60000 : NaN;
+        const autoDelayedByPlatform = Number.isFinite(afterMs) && diffTargetMin >= 0 && diffTargetMin <= 75 && leadNowMin >= 50 && leadNowMin <= 80;
+        if (dtAfter.includes(sched.time)) {
+          effectiveXhsSchedFull = sched.full;
+          effectiveXhsSchedTime = sched.time;
+        } else if (autoDelayedByPlatform) {
+          const m = dtAfter.match(/(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/);
+          if (m) {
+            effectiveXhsSchedFull = `${m[1]} ${m[2]}`;
+            effectiveXhsSchedTime = m[2];
+          }
+        } else {
           warnings.push(`小红书定时时间待核对（当前 ${dtAfter || "空"}，目标 ${sched.full}）`);
         }
       } else {
@@ -620,7 +651,7 @@ async function prefillXhs(page) {
         const schedOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "定时发布" && !e.closest("button"))?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
         const dtVal = [...document.querySelectorAll("input.d-text")].find(e => /^\d{4}-\d{2}-\d{2}/.test(e.value || ""))?.value || "";
         return origOn && schedOn && dtVal.includes(t);
-      }, sched.time);
+      }, effectiveXhsSchedTime);
       if (okGate) {
         assertSafeActionLabel("定时发布", true);
         await page.click('loc=role:button[name="定时发布"]');
@@ -630,11 +661,11 @@ async function prefillXhs(page) {
         if (/publish\/success/i.test(pubUrl) || /发布成功/.test(bodyTxt)) {
           return {
             status: "scheduled",
-            scheduled_at: sched.full,
+            scheduled_at: effectiveXhsSchedFull,
             account: initInfo.account,
             video_reused: reusedVideo,
             warnings,
-            message: `已自动提交定时发布（${sched.full}）`,
+            message: `已自动提交定时发布（${effectiveXhsSchedFull}）`,
           };
         }
         warnings.push("已点击小红书定时发布，但未检测到成功页，请核对");
