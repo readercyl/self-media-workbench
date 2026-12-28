@@ -2282,11 +2282,17 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
     if (!forceReroll && saved && saved.sig === sig && saved.rolled && typeof saved.rolled === 'object') {
       rolled = { ...saved.rolled };
       shifted = { ...(saved.shifted || shifted) };
-      // 读回后若抖音因时间推移落入 <2h05m，补一次安全顺延
-      const dyDt = _parseLocalDT(rolled.dy || '');
-      if (!dyDt || dyDt.getTime() < Date.now() + 125 * 60 * 1000) {
-        rolled.dy = _fmtLocalDT(_minDyScheduleDate(cfg.jitter));
-        shifted.dy = true;
+      // 读回后仅对尚未提交定时的抖音检查 <2h05m 安全顺延
+      const dyRec = ep?.prefill_platforms?.dy;
+      if (dyRec?.status !== 'scheduled') {
+        const dyDt = _parseLocalDT(rolled.dy || '');
+        if (!dyDt || dyDt.getTime() < Date.now() + 125 * 60 * 1000) {
+          rolled.dy = _fmtLocalDT(_minDyScheduleDate(cfg.jitter));
+          shifted.dy = true;
+        }
+      } else if (dyRec.scheduled_at) {
+        rolled.dy = String(dyRec.scheduled_at).replace('T', ' ').slice(0, 16);
+        shifted.dy = false;
       }
     } else {
       const rolledRes = _rollPlatformSchedules(date, cfg.baseTime, cfg.jitter);
@@ -2319,6 +2325,13 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
   const sig = `${pubSchedDraft.date}|${pubSchedDraft.baseTime}|${pubSchedDraft.jitter}`;
   if (forceReroll || pubSchedDraft.sig !== sig) {
     const rolledRes = _rollPlatformSchedules(pubSchedDraft.date, pubSchedDraft.baseTime, pubSchedDraft.jitter);
+    const pf = ep?.prefill_platforms || {};
+    for (const pk of ['xhs', 'dy', 'wx', 'bili']) {
+      if (pf[pk]?.status === 'scheduled' && pf[pk]?.scheduled_at) {
+        rolledRes.rolled[pk] = String(pf[pk].scheduled_at).replace('T', ' ').slice(0, 16);
+        rolledRes.shifted[pk] = false;
+      }
+    }
     pubSchedDraft.rolled = rolledRes.rolled;
     pubSchedDraft.shifted = rolledRes.shifted;
     pubSchedDraft.sig = sig;
@@ -2367,22 +2380,25 @@ function _paintPubSchedTiles() {
 }
 function _pubPlatTileHtml(k, lbl, d, rec) {
   const on = Boolean(d.platforms[k]);
-  const full = d.rolled[k] || '';
-  const dyShifted = Boolean(d.enabled && k === 'dy' && d.shifted?.dy);
-  const timeTxt = d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填';
+  const isScheduled = rec?.status === 'scheduled';
+  const lockedFull = isScheduled && rec?.scheduled_at ? String(rec.scheduled_at).replace('T', ' ').slice(0, 16) : '';
+  const full = lockedFull || d.rolled[k] || '';
+  const dyShifted = Boolean(!isScheduled && d.enabled && k === 'dy' && d.shifted?.dy);
+  const timeTxt = (isScheduled && lockedFull)
+    ? (lockedFull.slice(0, 10) !== d.date ? `${lockedFull.slice(5, 10)} ${lockedFull.slice(11, 16)}` : lockedFull.slice(11, 16))
+    : (d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填');
   const stCls = rec ? (rec.status === 'scheduled' ? 'is-sched' : (rec.status === 'ok' ? 'is-ok' : (rec.status === 'warning' ? 'is-warn' : (rec.status === 'draft_exists' ? 'is-skip' : 'is-err')))) : '';
   const stTxt = rec ? (rec.status === 'scheduled' ? '已定时' : (rec.status === 'ok' ? '已填' : (rec.status === 'warning' ? '待核' : (rec.status === 'draft_exists' ? '跳过' : (rec.status === 'login_required' ? '未登录' : '失败'))))) : '';
   const tileCls = [
     'pub-plat-tile',
     on ? 'is-on' : 'is-off',
-    (on && dyShifted) ? 'is-shifted' : '',
+    (!isScheduled && on && dyShifted) ? 'is-shifted' : '',
     rec?.status === 'error' ? 'is-err' : '',
   ].filter(Boolean).join(' ');
   const tipParts = [
-    d.enabled && full ? `预计 ${full}` : '',
+    isScheduled && lockedFull ? `已定时 ${lockedFull}` : (d.enabled && full ? `预计 ${full}` : ''),
     dyShifted ? '原定不足 2 小时，已自动顺延至当前 2 小时后' : '',
     rec?.account ? `@${rec.account}` : '',
-    rec?.scheduled_at ? `已定 ${rec.scheduled_at}` : '',
     rec?.message ? humanizePrefillMsg(rec.message, lbl) : '',
   ].filter(Boolean);
   return `<div class="${tileCls}" data-plat-tile="${k}" title="${h(tipParts.join(' · '))}">
