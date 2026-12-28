@@ -2288,7 +2288,7 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
       ${rec ? `<button type="button" class="pub-plat-st ${stCls}" data-action="retry-prefill-one" data-plat="${k}">${stTxt}</button>` : ''}
     </div>
     <div class="pub-plat-row2">
-      <span class="pub-plat-time">${h(dyTooSoon ? `${timeTxt} <2h` : timeTxt)}</span>
+      <span class="pub-plat-time">${h(dyTooSoon ? `${timeTxt} · 需≥2h` : timeTxt)}</span>
     </div>
   </div>`;
 }
@@ -2596,7 +2596,22 @@ function renderStudio() {
               </div>
               <div class="pub-sched-dt">
                 <input id="pubSchedDate" class="pub-mini-in" type="date" value="${h(pd.date)}" aria-label="发布日期" ${pd.enabled ? '' : 'disabled'}>
-                <input id="pubSchedTime" class="pub-mini-in" type="time" value="${h(pd.baseTime)}" aria-label="基准时间" ${pd.enabled ? '' : 'disabled'}>
+                ${(() => {
+                  const [curH, curM] = String(pd.baseTime || '18:30').split(':');
+                  const hOpts = Array.from({ length: 24 }, (_, i) => {
+                    const s = _pad2(i);
+                    return `<option value="${s}" ${s === curH ? 'selected' : ''}>${s}</option>`;
+                  }).join('');
+                  const mOpts = Array.from({ length: 60 }, (_, i) => {
+                    const s = _pad2(i);
+                    return `<option value="${s}" ${s === curM ? 'selected' : ''}>${s}</option>`;
+                  }).join('');
+                  return `<div id="pubTimeGroup" class="pub-time-group ${pd.enabled ? '' : 'is-disabled'}" aria-label="基准时间">
+                    <select id="pubSchedHour" class="pub-time-sel" aria-label="小时" ${pd.enabled ? '' : 'disabled'}>${hOpts}</select>
+                    <span class="pub-time-sep">:</span>
+                    <select id="pubSchedMin" class="pub-time-sel" aria-label="分钟" ${pd.enabled ? '' : 'disabled'}>${mOpts}</select>
+                  </div>`;
+                })()}
               </div>
               <div id="pubPlatGrid" class="pub-plat-grid">
                 ${[['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']].map(([k, lbl]) => _pubPlatTileHtml(k, lbl, pd, pfMap[k])).join('')}
@@ -10063,10 +10078,12 @@ document.addEventListener('change', async e => {
   if (e.target.id === 'pubSchedOn' && pubSchedDraft) {
     pubSchedDraft.enabled = Boolean(e.target.checked);
     const dis = !pubSchedDraft.enabled;
-    ['pubJitterSel', 'pubRerollBtn', 'pubSchedDate', 'pubSchedTime'].forEach(id => {
+    ['pubJitterSel', 'pubRerollBtn', 'pubSchedDate', 'pubSchedHour', 'pubSchedMin'].forEach(id => {
       const el = $(id);
       if (el) el.disabled = dis;
     });
+    const tg = $('pubTimeGroup');
+    if (tg) tg.classList.toggle('is-disabled', dis);
     _paintPubSchedTiles();
     return;
   }
@@ -10080,9 +10097,12 @@ document.addEventListener('change', async e => {
     }
     return;
   }
-  if (e.target.id === 'pubSchedTime' && pubSchedDraft) {
-    if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(e.target.value || '')) {
-      pubSchedDraft.baseTime = e.target.value;
+  if ((e.target.id === 'pubSchedHour' || e.target.id === 'pubSchedMin') && pubSchedDraft) {
+    const hh = $('pubSchedHour')?.value || '18';
+    const mm = $('pubSchedMin')?.value || '30';
+    const nextTime = `${hh}:${mm}`;
+    if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(nextTime)) {
+      pubSchedDraft.baseTime = nextTime;
       const actEps = activeEpisodes();
       const curEp = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
       ensurePubSchedDraft(curEp, true);
