@@ -2166,12 +2166,21 @@ function _defaultPublishDate(baseTime, ep) {
   }
   return _fmtDateYMD(now);
 }
+function _minDyScheduleDate(jitterMins = 0) {
+  // 留 5 分钟上传/填表缓冲，确保提单那一秒抖音仍满足 ≥2 小时
+  const base = new Date(Date.now() + 125 * 60 * 1000);
+  base.setSeconds(0, 0);
+  const j = Math.max(0, Math.min(30, Math.round(Number(jitterMins) || 0)));
+  if (j > 0) base.setMinutes(base.getMinutes() + Math.floor(Math.random() * (Math.min(j, 5) + 1)));
+  return base;
+}
 function _rollPlatformSchedules(dateStr, baseTime, jitter) {
   const base = _parseLocalDT(`${dateStr} ${baseTime}`);
   const out = { xhs: '', dy: '', wx: '', bili: '' };
   if (!base) return out;
   const j = Math.max(0, Math.min(30, Math.round(Number(jitter) || 0)));
   const defaults = { xhs: 2, dy: -1, wx: -1, bili: -5 };
+  const dyMinMs = Date.now() + 125 * 60 * 1000;
   const used = new Set();
   for (const pk of ['xhs', 'dy', 'wx', 'bili']) {
     let dt = null;
@@ -2187,6 +2196,9 @@ function _rollPlatformSchedules(dateStr, baseTime, jitter) {
     } else {
       const cand = new Date(base.getTime() + (defaults[pk] || 0) * 60000);
       dt = pk === 'bili' ? _floor5Min(cand) : cand;
+    }
+    if (pk === 'dy' && dt.getTime() < dyMinMs) {
+      dt = _minDyScheduleDate(j);
     }
     const formatted = _fmtLocalDT(dt);
     out[pk] = formatted;
@@ -2266,18 +2278,20 @@ function _paintPubSchedTiles() {
 function _pubPlatTileHtml(k, lbl, d, rec) {
   const on = Boolean(d.platforms[k]);
   const full = d.rolled[k] || '';
-  const timeTxt = d.enabled && full ? full.slice(11, 16) : '仅预填';
-  const dyTooSoon = d.enabled && on && k === 'dy' && _dyLeadTimeWarn(full);
+  const baseDt = _parseLocalDT(`${d.date} ${d.baseTime}`);
+  const dyDt = k === 'dy' ? _parseLocalDT(full) : null;
+  const dyShifted = Boolean(d.enabled && k === 'dy' && baseDt && dyDt && (dyDt.getTime() - baseDt.getTime() > (Math.max(0, Number(d.jitter) || 0) + 1) * 60 * 1000));
+  const timeTxt = d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填';
   const stCls = rec ? (rec.status === 'scheduled' ? 'is-sched' : (rec.status === 'ok' ? 'is-ok' : (rec.status === 'warning' ? 'is-warn' : (rec.status === 'draft_exists' ? 'is-skip' : 'is-err')))) : '';
   const stTxt = rec ? (rec.status === 'scheduled' ? '已定时' : (rec.status === 'ok' ? '已填' : (rec.status === 'warning' ? '待核' : (rec.status === 'draft_exists' ? '跳过' : '重试')))) : '';
   const tileCls = [
     'pub-plat-tile',
     on ? 'is-on' : 'is-off',
-    dyTooSoon ? 'is-warn' : (rec?.status === 'error' ? 'is-err' : ''),
+    rec?.status === 'error' ? 'is-err' : '',
   ].filter(Boolean).join(' ');
   const tipParts = [
     d.enabled && full ? `预计 ${full}` : '',
-    dyTooSoon ? '抖音需距当前 ≥2 小时' : '',
+    dyShifted ? '原定不足 2 小时，已自动顺延至当前 2 小时后' : '',
     rec?.account ? `@${rec.account}` : '',
     rec?.scheduled_at ? `已定 ${rec.scheduled_at}` : '',
     rec?.message || '',
@@ -2288,7 +2302,7 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
       ${rec ? `<button type="button" class="pub-plat-st ${stCls}" data-action="retry-prefill-one" data-plat="${k}">${stTxt}</button>` : ''}
     </div>
     <div class="pub-plat-row2">
-      <span class="pub-plat-time">${h(dyTooSoon ? `${timeTxt} · 需≥2h` : timeTxt)}</span>
+      <span class="pub-plat-time">${h(dyShifted ? `${timeTxt} · 顺延` : timeTxt)}</span>
     </div>
   </div>`;
 }
@@ -9332,12 +9346,10 @@ document.addEventListener('click', async e => {
             if (d.rolled[pk]) platScheds[pk] = d.rolled[pk];
           }
           if (plats.includes('dy') && _dyLeadTimeWarn(platScheds.dy || scheduleAt)) {
-            const ok = await showConfirm({
-              title: '抖音定时距当前不足 2 小时',
-              message: `当前抖音目标时间为 ${platScheds.dy || scheduleAt}，抖音平台要求至少提前 2 小时。\n\n建议调整日期或基准时间后再发。仍要继续吗？`,
-              confirmText: '仍要继续',
-            });
-            if (!ok) return;
+            const shifted = _minDyScheduleDate(Number(d.jitter || 0));
+            platScheds.dy = _fmtLocalDT(shifted);
+            d.rolled.dy = platScheds.dy;
+            _paintPubSchedTiles();
           }
         }
         await _executePrefillTask(curEp, {

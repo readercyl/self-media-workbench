@@ -1448,6 +1448,13 @@ def compute_platform_schedules(
             dt_obj = dt_obj.replace(minute=(dt_obj.minute // 5) * 5, second=0, microsecond=0)
         return dt_obj.strftime("%Y-%m-%d %H:%M")
 
+    def _clamp_dy(dt_obj: datetime.datetime, jitter_mins: int) -> datetime.datetime:
+        min_dy = (datetime.datetime.now(CST).replace(tzinfo=None) + datetime.timedelta(minutes=125)).replace(second=0, microsecond=0)
+        if dt_obj < min_dy:
+            extra = random.randint(0, min(jitter_mins, 5)) if jitter_mins > 0 else 0
+            return min_dy + datetime.timedelta(minutes=extra)
+        return dt_obj
+
     base_clean = str(schedule_at or "").replace("T", " ").strip()[:16]
     m_base = dt_re.match(base_clean)
     base_dt: Optional[datetime.datetime] = None
@@ -1472,6 +1479,8 @@ def compute_platform_schedules(
                     int(m_ov.group(1)), int(m_ov.group(2)), int(m_ov.group(3)),
                     int(m_ov.group(4)), int(m_ov.group(5)),
                 )
+                if p == "dy":
+                    ov_dt = _clamp_dy(ov_dt, j)
                 out[p] = _fmt_dt(ov_dt, p)
                 used_mins.add(out[p])
                 continue
@@ -1483,13 +1492,19 @@ def compute_platform_schedules(
             pick = base_dt + datetime.timedelta(minutes=random.randint(-j, j))
             # Best-effort stagger if two platforms collide on the same minute
             for _ in range(8):
-                cand = _fmt_dt(pick, p)
+                cand_dt = _clamp_dy(pick, j) if p == "dy" else pick
+                cand = _fmt_dt(cand_dt, p)
                 if cand not in used_mins:
+                    pick = cand_dt
                     break
                 pick = base_dt + datetime.timedelta(minutes=random.randint(-j, j))
+            if p == "dy":
+                pick = _clamp_dy(pick, j)
             out[p] = _fmt_dt(pick, p)
         else:
             pick = base_dt + datetime.timedelta(minutes=default_offsets.get(p, 0))
+            if p == "dy":
+                pick = _clamp_dy(pick, 0)
             out[p] = _fmt_dt(pick, p)
         used_mins.add(out[p])
     return out
