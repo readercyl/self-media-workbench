@@ -1224,27 +1224,31 @@ async function prefillWechat(page) {
             await page.mouse.click(dayPt.x, dayPt.y, { label: `pick WeChat date ${sched.date}` });
             await page.waitForTimeout(350);
           }
-          const timePos = await page.evaluate(() => {
+          const timeSetOk = await page.evaluate((tVal) => {
             function walk(r) {
               for (const inp of r.querySelectorAll('input[placeholder="请选择时间"], input')) {
                 if (inp.placeholder === "请选择时间" || /^\d{2}:\d{2}$/.test(inp.value || "")) {
                   const b = inp.getBoundingClientRect();
-                  if (b.width > 0) return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+                  if (b.width > 0) {
+                    inp.focus();
+                    const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+                    if (proto?.set) proto.set.call(inp, tVal); else inp.value = tVal;
+                    inp.dispatchEvent(new Event("input", { bubbles: true }));
+                    inp.dispatchEvent(new Event("change", { bubbles: true }));
+                    inp.dispatchEvent(new Event("blur", { bubbles: true }));
+                    return true;
+                  }
                 }
               }
-              for (const el of r.querySelectorAll("*")) if (el.shadowRoot) { const hit = walk(el.shadowRoot); if (hit) return hit; }
-              return null;
+              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
+              return false;
             }
             return walk(document);
-          });
-          if (timePos) {
-            await page.mouse.click(timePos.x, timePos.y, { label: "focus WeChat time sub-input" });
-            await page.waitForTimeout(250);
-            await page.keyboard.press("ControlOrMeta+a");
-            await page.keyboard.type(sched.time);
-            await page.keyboard.press("Enter");
-            await page.waitForTimeout(400);
+          }, sched.time);
+          if (!timeSetOk) {
+            await page.keyboard.press("Escape").catch(() => {});
           }
+          await page.waitForTimeout(300);
           await wxWalkClick(page, 'return (el.children.length === 0) && (el.innerText || "").trim() === "发表时间" && el.getBoundingClientRect().width > 0;', null);
           await page.waitForTimeout(300);
         }
