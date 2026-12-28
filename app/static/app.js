@@ -2386,12 +2386,22 @@ function pushWrapHtml(ep) {
     return `<button class="btn push-btn is-failed" data-action="start-prefill-direct">⚠ 提交失败 · 点击重试</button><div class="push-err">${h(P.error || '')}</div>`;
   }
   const d = ensurePubSchedDraft(ep);
-  const selCnt = ['xhs', 'dy', 'wx', 'bili'].filter(k => d.platforms[k]).length;
+  const pf = ep.prefill_platforms || {};
+  const selPlats = ['xhs', 'dy', 'wx', 'bili'].filter(k => d.platforms[k]);
+  const pendingPlats = selPlats.filter(k => pf[k]?.status !== 'scheduled');
+  const schedDoneCnt = selPlats.length - pendingPlats.length;
   const hasPrev = Boolean(ep.scheduled_publish_at || ep.prefill_at);
-  const label = d.enabled
-    ? (hasPrev ? `↻ 重新定时发布（${selCnt} 端）` : `一键定时发布（${selCnt} 端）`)
-    : `一键预填发布页（${selCnt} 端）`;
-  return `<button class="btn push-btn" data-action="start-prefill-direct" ${(!v || !selCnt) ? 'disabled' : ''}>${h(label)}</button>`;
+  let label = '';
+  if (!d.enabled) {
+    label = `一键预填发布页（${selPlats.length} 端）`;
+  } else if (selPlats.length && pendingPlats.length === 0) {
+    label = `✓ 已全部定时（点此重发）`;
+  } else if (schedDoneCnt > 0 && pendingPlats.length > 0) {
+    label = `↻ 仅重试未完成（${pendingPlats.length} 端）`;
+  } else {
+    label = hasPrev ? `↻ 重新定时发布（${selPlats.length} 端）` : `一键定时发布（${selPlats.length} 端）`;
+  }
+  return `<button class="btn push-btn" data-action="start-prefill-direct" ${(!v || !selPlats.length) ? 'disabled' : ''}>${h(label)}</button>`;
 }
 
 function prefillStatusRowHtml(ep) {
@@ -8256,6 +8266,7 @@ async function _executePrefillTask(curEp, opts) {
       schedule_jitter: Number(opts.scheduleJitter || 0),
       platform_schedules: opts.platformSchedules || {},
       auto_submit: Boolean(opts.autoSubmit),
+      skip_scheduled: opts.skipScheduled !== false,
     };
     let res;
     try {
@@ -9403,8 +9414,22 @@ document.addEventListener('click', async e => {
         if (!curEp) return;
         if (pushUI?.status === 'running') return toast('正在预填中，请稍候…');
         const d = ensurePubSchedDraft(curEp);
-        const plats = ['xhs', 'dy', 'wx', 'bili'].filter(k => d.platforms[k]);
-        if (!plats.length) return toast('请至少勾选 1 个平台', 3200, 'error');
+        const selPlats = ['xhs', 'dy', 'wx', 'bili'].filter(k => d.platforms[k]);
+        if (!selPlats.length) return toast('请至少勾选 1 个平台', 3200, 'error');
+        const pf = curEp.prefill_platforms || {};
+        const pendingPlats = selPlats.filter(k => pf[k]?.status !== 'scheduled');
+        let plats = pendingPlats;
+        let skipScheduled = true;
+        if (!pendingPlats.length) {
+          const ok = await showConfirm({
+            title: '已全部提交定时',
+            message: `当前勾选的 ${selPlats.length} 端都已提交过定时发布。\n\n确认要重新打开并覆盖/重发吗？（可能导致重复稿件）`,
+            confirmText: '仍要重发',
+          });
+          if (!ok) return;
+          plats = selPlats;
+          skipScheduled = false;
+        }
         const schedOn = Boolean(d.enabled);
         const scheduleAt = schedOn ? `${d.date} ${d.baseTime}`.trim() : '';
         const platScheds = {};
@@ -9434,6 +9459,7 @@ document.addEventListener('click', async e => {
           scheduleJitter: Number(d.jitter || 0),
           platformSchedules: platScheds,
           autoSubmit: schedOn && Boolean(d.autoSubmit),
+          skipScheduled,
         });
         return;
       }
@@ -9517,6 +9543,7 @@ document.addEventListener('click', async e => {
           scheduleJitter: 0,
           platformSchedules: platScheds,
           autoSubmit,
+          skipScheduled: !onlyPlat,
         });
         return;
       }

@@ -1550,6 +1550,7 @@ def serve(root, port=0, builder=None, workspace=None):
                         "schedule_jitter": max(0, min(30, int(payload.get("schedule_jitter") or 0))),
                         "platform_schedules": payload.get("platform_schedules") if isinstance(payload.get("platform_schedules"), dict) else {},
                         "auto_submit": bool(payload.get("auto_submit", False)),
+                        "skip_scheduled": bool(payload.get("skip_scheduled", True)),
                         "force": force_push,
                     })}, 202)
                 if route_path == "/api/pipeline/archive":

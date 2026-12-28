@@ -1529,6 +1529,7 @@ def prefill_publish_pages(
     schedule_jitter: int = 0,
     platform_schedules: Optional[Dict[str, str]] = None,
     auto_submit: bool = False,
+    skip_scheduled: bool = True,
     progress_cb=None,
     force: bool = False,
 ) -> Dict[str, Any]:
@@ -1558,6 +1559,32 @@ def prefill_publish_pages(
     target_plats = [p for p in (platforms or [k for k, _ in PUBLISH_PLATFORMS]) if p in VALID_PUBLISH_PLATFORMS]
     if not target_plats:
         raise ValueError("请至少选择 1 个目标平台")
+    skipped_results: List[Dict[str, Any]] = []
+    if skip_scheduled:
+        st_meta = _read_status_meta(folder)
+        prev_pf = st_meta.get("prefill_platforms") if isinstance(st_meta.get("prefill_platforms"), dict) else {}
+        label_map = dict(PUBLISH_PLATFORMS)
+        remain_plats: List[str] = []
+        for p in target_plats:
+            rec = prev_pf.get(p) if isinstance(prev_pf.get(p), dict) else {}
+            if rec.get("status") == "scheduled":
+                skipped_results.append({
+                    **rec,
+                    "platform": p,
+                    "label": str(rec.get("label") or label_map.get(p, p)),
+                    "status": "scheduled",
+                })
+            else:
+                remain_plats.append(p)
+        target_plats = remain_plats
+        if not target_plats:
+            return {
+                "status": "success",
+                "folder": folder_name,
+                "platforms": [],
+                "skipped_scheduled": True,
+                "results": skipped_results,
+            }
 
     ego_bin = paths.find_bin("ego-browser", "WORKBENCH_EGO_BIN")
     if not ego_bin:
@@ -1683,7 +1710,7 @@ def prefill_publish_pages(
     if not isinstance(parsed_res.get("results"), list):
         raise ValueError(f"四端预填返回格式异常：{str(parsed_res)[:200]}")
 
-    results = parsed_res["results"]
+    results = skipped_results + parsed_res["results"]
     statuses = [r.get("status") for r in results]
     if all(s in ("scheduled", "ok", "warning") for s in statuses):
         overall = "success"

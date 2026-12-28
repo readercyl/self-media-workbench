@@ -200,18 +200,25 @@ async function prefillXhs(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.xhs.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.xhs.publishUrl, { timeout: 25000 });
-    await page.waitForTimeout(2500);
+    await page.goto(PLAT_META.xhs.publishUrl, { timeout: 30000 });
   }
-  const initInfo = await page.evaluate(() => ({
-    url: location.href,
-    txt: (document.body?.innerText || "").slice(0, 1200),
-    account: (document.body?.innerText || "").match(/创作服务平台\s+([^\s\n]+)/)?.[1] || "",
-    titleVal: document.querySelector('input[placeholder="填写标题会有更多赞哦"]')?.value || "",
-    descTxt: (document.querySelector(".tiptap.ProseMirror")?.innerText || "").trim(),
-    vidDur: document.querySelector("video")?.duration || 0,
-    hasReupload: /重新上传/.test(document.body?.innerText || ""),
-  }));
+  const initInfo = await waitUntil(async () => {
+    const info = await page.evaluate(() => ({
+      url: location.href,
+      txt: (document.body?.innerText || "").slice(0, 1200),
+      account: (document.body?.innerText || "").match(/创作服务平台\s+([^\s\n]+)/)?.[1] || "",
+      titleVal: document.querySelector('input[placeholder="填写标题会有更多赞哦"]')?.value || "",
+      descTxt: (document.querySelector(".tiptap.ProseMirror")?.innerText || "").trim(),
+      vidDur: document.querySelector("video")?.duration || 0,
+      hasReupload: /重新上传/.test(document.body?.innerText || ""),
+      hasUploadInput: Boolean(document.querySelector('input.upload-input, input[type="file"][accept*="video"], input[type="file"][accept*="mp4"]')),
+    }));
+    if (isLoginPage(info.url, info.txt) || info.hasUploadInput || info.titleVal.trim() !== "" || info.hasReupload) return info;
+    return null;
+  }, 25000, 800);
+  if (!initInfo) {
+    throw new Error("小红书发布页加载超时，未检测到视频上传入口");
+  }
   if (isLoginPage(initInfo.url, initInfo.txt)) {
     return { status: "login_required", account: "", warnings, message: "小红书登录已过期，请在 ego lite 重新登录" };
   }
@@ -225,7 +232,13 @@ async function prefillXhs(page) {
     return { status: "draft_exists", account: initInfo.account, warnings, message: "小红书发布页已有其他视频，已跳过防覆盖" };
   } else {
     if (!VIDEO_PATH) throw new Error("缺少成片 MP4 路径");
-    await page.setInputFiles("input.upload-input", [VIDEO_PATH]);
+    const uploadSel = await page.evaluate(() => {
+      if (document.querySelector("input.upload-input")) return "input.upload-input";
+      if (document.querySelector('input[type="file"][accept*="video"]')) return 'input[type="file"][accept*="video"] >> nth=0';
+      if (document.querySelector('input[type="file"][accept*="mp4"]')) return 'input[type="file"][accept*="mp4"] >> nth=0';
+      return 'input[type="file"] >> nth=0';
+    });
+    await page.setInputFiles(uploadSel, [VIDEO_PATH]);
     const ready = await waitUntil(async () => {
       return await page.evaluate(() => {
         const hasTitle = !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]');
@@ -468,25 +481,32 @@ async function prefillDouyin(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.dy.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.dy.publishUrl, { timeout: 25000 });
-    await page.waitForTimeout(2800);
+    await page.goto(PLAT_META.dy.publishUrl, { timeout: 30000 });
   }
-  const initInfo = await page.evaluate(() => {
-    const txt = document.body?.innerText || "";
-    const accMatch = txt.match(/@([^\s\n]+)\s+\1创作的原声/) || txt.match(/@([^\s\n]{2,20})/);
-    const acc = (accMatch && accMatch[1] !== "好友") ? accMatch[1] : "";
-    const descEl = document.querySelector('[contenteditable="true"].editor-kit-container');
-    const cleanDesc = (descEl?.innerText || "").replace(/\u200b/g, "").trim();
-    return {
-      url: location.href,
-      txt: txt.slice(0, 1200),
-      account: acc,
-      titleVal: document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]')?.value || "",
-      descTxt: cleanDesc,
-      vidDur: document.querySelector("video")?.duration || 0,
-      hasUploaded: /重新上传/.test(txt),
-    };
-  });
+  const initInfo = await waitUntil(async () => {
+    const info = await page.evaluate(() => {
+      const txt = document.body?.innerText || "";
+      const accMatch = txt.match(/@([^\s\n]+)\s+\1创作的原声/) || txt.match(/@([^\s\n]{2,20})/);
+      const acc = (accMatch && accMatch[1] !== "好友") ? accMatch[1] : "";
+      const descEl = document.querySelector('[contenteditable="true"].editor-kit-container');
+      const cleanDesc = (descEl?.innerText || "").replace(/\u200b/g, "").trim();
+      return {
+        url: location.href,
+        txt: txt.slice(0, 1200),
+        account: acc,
+        titleVal: document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]')?.value || "",
+        descTxt: cleanDesc,
+        vidDur: document.querySelector("video")?.duration || 0,
+        hasUploaded: /重新上传/.test(txt),
+        hasUploadInput: Boolean(document.querySelector('input[type=file][accept*="video"], input[type=file][accept*="mp4"], input[type=file]')),
+      };
+    });
+    if (isLoginPage(info.url, info.txt) || info.hasUploadInput || info.titleVal.trim() !== "" || info.hasUploaded) return info;
+    return null;
+  }, 25000, 800);
+  if (!initInfo) {
+    throw new Error("抖音发布页加载超时，未检测到视频上传入口");
+  }
   if (isLoginPage(initInfo.url, initInfo.txt)) {
     return { status: "login_required", account: "", warnings, message: "抖音登录已过期，请在 ego lite 重新登录" };
   }
@@ -500,7 +520,12 @@ async function prefillDouyin(page) {
     return { status: "draft_exists", account: initInfo.account, warnings, message: "抖音发布页已有其他视频，已跳过防覆盖" };
   } else {
     if (!VIDEO_PATH) throw new Error("缺少成片 MP4 路径");
-    await page.setInputFiles('input[type=file][accept*="video"] >> nth=0', [VIDEO_PATH]);
+    const dyUpSel = await page.evaluate(() => {
+      if (document.querySelector('input[type=file][accept*="video"]')) return 'input[type=file][accept*="video"] >> nth=0';
+      if (document.querySelector('input[type=file][accept*="mp4"]')) return 'input[type=file][accept*="mp4"] >> nth=0';
+      return 'input[type=file] >> nth=0';
+    });
+    await page.setInputFiles(dyUpSel, [VIDEO_PATH]);
     const ready = await waitUntil(async () => {
       return await page.evaluate(() => {
         const hasTitle = !!document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]');
@@ -716,18 +741,25 @@ async function prefillWechat(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.wx.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.wx.publishUrl, { timeout: 25000 });
-    await page.waitForTimeout(3500);
+    await page.goto(PLAT_META.wx.publishUrl, { timeout: 30000 });
   }
-  const snap0 = await page.snapshot({ scope: "full_page" });
+  const snap0 = await waitUntil(async () => {
+    const s = await page.snapshot({ scope: "full_page" });
+    if (/填写短标题|支持上传|扫码登录|login\.weixin|微信扫一扫/.test(s)) return s;
+    return null;
+  }, 25000, 1000);
+  if (!snap0) {
+    throw new Error("视频号发布页加载超时，未检测到发布表单");
+  }
   if (/扫码登录|login\.weixin|微信扫一扫/.test(snap0) && !/填写短标题|支持上传/.test(snap0)) {
     return { status: "login_required", account: "", warnings, message: "微信视频号登录已过期，请在 ego lite 续登" };
   }
   const hasUploaded = /封面预览[\s\S]{0,160}编辑/.test(snap0) && /删除/.test(snap0);
   const mShort0 = snap0.match(/textbox \[ref=(\d+), loc=css:input\[placeholder="填写短标题有机会获得更多流量"\]\](?:\s+text "([^"]*)")?/);
   const curShortVal = (mShort0 && mShort0[2] && mShort0[2] !== "填写短标题有机会获得更多流量") ? mShort0[2] : "";
-  const descEmpty = /text "添加描述"/.test(snap0);
-  if ((curShortVal || !descEmpty) && !FORCE_REPLACE) {
+  const hasFormDescArea = /添加描述/.test(snap0);
+  const descHasRealText = Boolean(mShort0) && !hasFormDescArea;
+  if ((curShortVal || descHasRealText) && !FORCE_REPLACE) {
     return { status: "draft_exists", account: "", warnings, message: "视频号发布页已有未提交内容，已跳过防覆盖" };
   }
   if (hasUploaded) {
@@ -1264,22 +1296,32 @@ async function prefillBilibili(page) {
         if (timeOpened) {
           await page.evaluate((tStr) => {
             const [hh, mm] = tStr.split(":");
-            const hhEls = [...document.querySelectorAll(".time-picker *")].filter(e =>
-              e.children.length === 0 && (e.innerText || "").trim() === hh && e.getBoundingClientRect().width > 0
-            );
-            if (hhEls.length) hhEls[0].click();
-            const mmEls = [...document.querySelectorAll(".time-picker *")].filter(e =>
-              e.children.length === 0 && (e.innerText || "").trim() === mm && e.getBoundingClientRect().width > 0
-            );
-            if (mmEls.length) mmEls[mmEls.length - 1].click();
+            const items = (txt) => [...document.querySelectorAll(".time-picker *")].filter(e => {
+              if (e.children.length !== 0) return false;
+              if ((e.innerText || "").trim() !== txt) return false;
+              const r = e.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && r.top > 0;
+            }).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+            const hHits = items(hh);
+            if (hHits.length) {
+              hHits[0].scrollIntoView({ block: "center" });
+              hHits[0].click();
+            }
+            const mHits = items(mm);
+            if (mHits.length) {
+              // 按 X 坐标排序，最右侧一列是分钟列
+              const target = mHits[mHits.length - 1];
+              target.scrollIntoView({ block: "center" });
+              target.click();
+            }
           }, sched.time);
-          await page.waitForTimeout(400);
+          await page.waitForTimeout(450);
           await page.keyboard.press("Escape").catch(() => {});
           await page.waitForTimeout(300);
         }
         const biliSchedNow = await page.evaluate(() => document.querySelector(".time-container")?.innerText?.replace(/\s+/g, " ").trim() || "");
         if (!biliSchedNow.includes(sched.time)) {
-          warnings.push(`B站定时时间待核对（目标 ${sched.full}）`);
+          warnings.push(`B站定时时间待核对（当前 ${biliSchedNow || "空"}，目标 ${sched.full}）`);
         }
       } else {
         warnings.push("未找到B站定时发布开关");
@@ -1410,6 +1452,7 @@ try {
         video_reused: Boolean(r.video_reused),
         account: r.account || "",
         status: r.status || "ok",
+        scheduled_at: r.scheduled_at || "",
         warnings: r.warnings || [],
         message: r.message || "",
         url: await page.url().catch(() => meta.publishUrl),
