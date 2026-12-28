@@ -1520,6 +1520,20 @@ def serve(root, port=0, builder=None, workspace=None):
                     if vid:
                         manager.submit("prediction_run", {"video_id": vid, "force": True, "use_llm": True})
                     return self.reply(res)
+                if route_path == "/api/pipeline/verify-scheduled":
+                    fname = str(payload.get("folder_name") or "").strip()
+                    if not fname:
+                        raise ValueError("缺少期夹名称")
+                    st = str(payload.get("stage") or "ready").strip()
+                    plats = payload.get("platforms") if isinstance(payload.get("platforms"), list) else None
+                    res = pipeline.verify_scheduled_platforms(
+                        root,
+                        stage=st,
+                        folder_name=fname,
+                        title=str(payload.get("title") or "").strip(),
+                        platforms=plats,
+                    )
+                    return self.reply(res)
                 if route_path == "/api/pipeline/prefill-platforms":
                     fname = str(payload.get("folder_name") or "").strip()
                     if not fname:

@@ -22,6 +22,7 @@ from library import CST, original_title
 FEISHU_CHAT_ID = os.environ.get("WORKBENCH_FEISHU_CHAT_ID", "").strip()
 LARK_CLI = paths.find_bin("lark-cli", "WORKBENCH_LARK_CLI")
 PUBLISH_PREFILL_SCRIPT = Path(__file__).resolve().parent / "publish_prefill.mjs"
+VERIFY_SCHEDULED_SCRIPT = Path(__file__).resolve().parent / "verify_scheduled.mjs"
 PUBLISH_PLATFORMS = (("xhs", "小红书"), ("dy", "抖音"), ("wx", "视频号"), ("bili", "B站"))
 VALID_PUBLISH_PLATFORMS = frozenset(k for k, _ in PUBLISH_PLATFORMS)
 
@@ -1508,6 +1509,92 @@ def compute_platform_schedules(
             out[p] = _fmt_dt(pick, p)
         used_mins.add(out[p])
     return out
+
+
+def verify_scheduled_platforms(
+    data_root: Path,
+    stage: str,
+    folder_name: str,
+    title: str = "",
+    platforms: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Read-only check of creator content-manage lists to sync manually scheduled statuses."""
+    folder = _resolve_episode_dir(data_root, stage, folder_name)
+    meta_pub = _extract_publish_meta(folder)
+    check_title = str(title or meta_pub.get("title") or "").strip()
+    if not check_title:
+        raise ValueError("缺少作品标题，无法在后台列表检索")
+    ego_bin = paths.find_bin("ego-browser", "WORKBENCH_EGO_BIN")
+    if not ego_bin:
+        raise ValueError("未找到本机 ego-browser 命令")
+    if not VERIFY_SCHEDULED_SCRIPT.is_file():
+        raise ValueError(f"缺少复核脚本：{VERIFY_SCHEDULED_SCRIPT.name}")
+    target_plats = [p for p in (platforms or [k for k, _ in PUBLISH_PLATFORMS]) if p in VALID_PUBLISH_PLATFORMS]
+    if not target_plats:
+        raise ValueError("请至少选择 1 个平台")
+    cfg = {
+        "profileId": "Profile 1",
+        "title": check_title,
+        "platforms": target_plats,
+    }
+    src = VERIFY_SCHEDULED_SCRIPT.read_text(encoding="utf-8")
+    payload = f"const RUN_CONFIG = {json.dumps(cfg, ensure_ascii=False)};\n{src}"
+    proc = subprocess.run([ego_bin, "nodejs"], input=payload, text=True, capture_output=True, timeout=90)
+    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    marker = "VERIFY_RESULT:"
+    pos = combined.rfind(marker)
+    if pos == -1:
+        tail = " ".join(combined.split())[-240:]
+        raise ValueError(f"复核脚本异常退出：{tail}")
+    parsed, _ = json.JSONDecoder().raw_decode(combined, pos + len(marker))
+    rows = parsed.get("results") or []
+
+    # 仅把后台明确找到已定时的平台更新为 scheduled，绝不清空或覆盖未查出的端
+    ts_iso = _now_iso_cst()
+    st_meta = _read_status_meta(folder)
+    pf_map = dict(st_meta.get("prefill_platforms") or {})
+    max_dt = _parse_cst_datetime(str(st_meta.get("scheduled_publish_at") or ""))
+    sched_plats = set(st_meta.get("scheduled_platforms") or [])
+    synced_cnt = 0
+    for r in rows:
+        pk = str(r.get("platform") or "").strip()
+        if not pk:
+            continue
+        if r.get("status") == "scheduled":
+            sched_str = str(r.get("scheduled_at") or "").strip()
+            pf_map[pk] = {
+                **(pf_map.get(pk) or {}),
+                "platform": pk,
+                "label": str(r.get("label") or pk),
+                "status": "scheduled",
+                "scheduled_at": sched_str,
+                "warnings": [],
+                "message": str(r.get("message") or f"已从后台核实定时（{sched_str}）"),
+                "updated_at": ts_iso,
+            }
+            synced_cnt += 1
+            if sched_str:
+                dt = _parse_cst_datetime(sched_str)
+                if dt and (max_dt is None or dt > max_dt):
+                    max_dt = dt
+            sched_plats.add(pk)
+    if synced_cnt > 0:
+        st_meta["prefill_platforms"] = pf_map
+        st_meta["stage"] = "ready"
+        st_meta.setdefault("approved_at", ts_iso)
+        if max_dt:
+            st_meta["scheduled_publish_at"] = max_dt.isoformat(timespec="seconds")
+        st_meta["scheduled_platforms"] = [p for p in ("xhs", "dy", "wx", "bili") if p in sched_plats]
+        st_meta["auto_archive_enabled"] = True
+        st_meta["auto_archive_last_error"] = ""
+        _write_status_meta(folder, st_meta)
+    return {
+        "ok": True,
+        "synced_count": synced_cnt,
+        "results": rows,
+        "prefill_platforms": pf_map,
+        "scheduled_publish_at": str(st_meta.get("scheduled_publish_at") or ""),
+    }
 
 
 def prefill_publish_pages(

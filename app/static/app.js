@@ -2788,7 +2788,7 @@ function renderStudio() {
                     const txt = sCnt > 0
                       ? `成功 ${sCnt} · ${eCnt ? `失败 ${eCnt}` : `待核 ${wCnt}`}`
                       : (eCnt > 0 ? `失败 ${eCnt}${wCnt ? ` · 待核 ${wCnt}` : ''}` : `待核 ${wCnt} 端`);
-                    return `<button type="button" id="pubErrPopBtn" class="pub-err-pop-btn ${eCnt === 0 ? 'is-warn' : ''}" data-action="toggle-pub-err-pop" title="点击查看各端报错与重试">${txt} ▾</button>`;
+                    return `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0"><button type="button" class="pub-reroll-btn" data-action="verify-scheduled" title="只读查后台作品列表核实是否已定时（绝不新建）">复核</button><button type="button" id="pubErrPopBtn" class="pub-err-pop-btn ${eCnt === 0 ? 'is-warn' : ''}" data-action="toggle-pub-err-pop" title="点击查看各端报错与重试">${txt} ▾</button></span>`;
                   }
                   if (ep.scheduled_publish_at) return `<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em>`;
                   if (oCnt > 0) return `<em class="pub-pushed-pill">✓ 已填齐</em>`;
@@ -9542,6 +9542,41 @@ document.addEventListener('click', async e => {
         showCollectModal(state?.dashboard?.collected_at || '');
         return;
       }
+      case 'verify-scheduled': {
+        if (!curEp) return;
+        const pfMap = curEp.prefill_platforms || {};
+        const onlyPlat = btn.dataset.plat || '';
+        const targets = onlyPlat
+          ? [onlyPlat]
+          : ['xhs', 'dy', 'wx', 'bili'].filter(k => pfMap[k]?.status !== 'scheduled');
+        const list = targets.length ? targets : ['xhs', 'dy', 'wx', 'bili'];
+        btn.disabled = true;
+        const oldTxt = btn.textContent;
+        btn.textContent = '复核中…';
+        try {
+          const pubTitle = $('pubTitleIn')?.value?.trim() || curEp.publish_title || curEp.short_title;
+          const res = await post('/api/pipeline/verify-scheduled', {
+            stage: curEp.stage,
+            folder_name: curEp.folder_name,
+            title: pubTitle,
+            platforms: list,
+          });
+          await loadState();
+          const hit = Number(res?.synced_count || 0);
+          if (hit > 0) {
+            toast(`✓ 已从后台核实并同步 ${hit} 端为「已定时」`, 4200);
+          } else {
+            const detail = (res?.results || []).map(r => `${r.label}：${r.found ? '已找到但未确认定时' : '未查到'}`).join(' · ');
+            toast(`暂未核实到新定时（${detail || '可继续预填'}）`, 5200);
+          }
+        } catch (err) {
+          toast(`复核失败：${err.message}`, 4800, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = oldTxt;
+        }
+        return;
+      }
       case 'set-pub-submit-mode': {
         if (!curEp || !pubSchedDraft) return;
         const on = btn.dataset.autoSubmit === '1';
@@ -9665,6 +9700,7 @@ document.addEventListener('click', async e => {
           </div>
           <div class="modal-foot">
             <button class="btn" data-action="close-modal">取消</button>
+            <button class="btn" data-action="verify-scheduled" data-plat="${h(plat)}">先查后台状态</button>
             <button class="btn btn-dark" data-action="confirm-prefill" data-only-plat="${h(plat)}">重试 ${h(pMap[plat])}</button>
           </div>
         `);
