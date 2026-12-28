@@ -340,6 +340,65 @@ class PipelineSponsorDissectTests(unittest.TestCase):
             self.assertEqual(meta["prefill_platforms"]["xhs"]["status"], "ok")
             self.assertEqual(meta["prefill_platforms"]["wx"]["status"], "warning")
 
+    def test_compute_platform_schedules_jitter_bili_and_dy_clamp(self):
+        import datetime
+        future = (datetime.datetime.now(library.CST).replace(tzinfo=None) + datetime.timedelta(days=2)).replace(hour=18, minute=30, second=0, microsecond=0)
+        base_str = future.strftime("%Y-%m-%d %H:%M")
+        res0 = pipeline.compute_platform_schedules(base_str, jitter=0)
+        self.assertEqual(res0["xhs"][-5:], "18:32")
+        self.assertEqual(res0["dy"][-5:], "18:29")
+        self.assertEqual(res0["wx"][-5:], "18:29")
+        self.assertEqual(res0["bili"][-5:], "18:25")
+
+        res_j = pipeline.compute_platform_schedules(base_str, jitter=5)
+        for pk, val in res_j.items():
+            dt = datetime.datetime.strptime(val, "%Y-%m-%d %H:%M")
+            diff = (dt - future).total_seconds() / 60
+            if pk == "bili":
+                self.assertEqual(dt.minute % 5, 0)
+                self.assertTrue(-9 <= diff <= 5)
+            else:
+                self.assertTrue(-5 <= diff <= 5)
+
+        soon = (datetime.datetime.now(library.CST).replace(tzinfo=None) + datetime.timedelta(minutes=40)).strftime("%Y-%m-%d %H:%M")
+        res_soon = pipeline.compute_platform_schedules(soon, jitter=0)
+        dy_dt = datetime.datetime.strptime(res_soon["dy"], "%Y-%m-%d %H:%M")
+        now_naive = datetime.datetime.now(library.CST).replace(tzinfo=None)
+        self.assertGreaterEqual((dy_dt - now_naive).total_seconds() / 60, 123)
+
+        res_ov = pipeline.compute_platform_schedules(base_str, jitter=5, platform_schedules={"xhs": future.strftime("%Y-%m-%d 18:34"), "bili": future.strftime("%Y-%m-%d 18:27")})
+        self.assertEqual(res_ov["xhs"][-5:], "18:34")
+        self.assertEqual(res_ov["bili"][-5:], "18:25")
+
+    def test_prefill_skip_scheduled_protects_completed_platform(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            data_root = proj / "自媒体工作台" / "data"
+            ep = proj / "生产中" / "视频99-12.28-跳过测试"
+            ep.mkdir(parents=True)
+            (ep / "video.mp4").write_bytes(b"fake")
+            (ep / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+            data_root.mkdir(parents=True)
+            pipeline._write_status_meta(ep, {
+                "stage": "ready",
+                "prefill_platforms": {
+                    "dy": {"platform": "dy", "label": "抖音", "status": "scheduled", "scheduled_at": "2026-12-28 17:09"},
+                },
+            })
+            res = pipeline.prefill_publish_pages(
+                data_root,
+                stage="ready",
+                folder_name=ep.name,
+                title="跳过测试",
+                hashtags="#测试",
+                platforms=["dy"],
+                skip_scheduled=True,
+            )
+            self.assertEqual(res["status"], "success")
+            self.assertTrue(res.get("skipped_scheduled"))
+            self.assertEqual(res["results"][0]["platform"], "dy")
+            self.assertEqual(res["results"][0]["scheduled_at"], "2026-12-28 17:09")
+
     def test_dissect_candidate_urls_no_cross_domain_rewrite(self):
         urls = dissect._candidate_video_urls("https://cdn.example.com/v/1.mp4?sig=abc")
         self.assertTrue(all("xhscdn.com" not in u for u in urls))

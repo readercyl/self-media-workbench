@@ -1578,6 +1578,7 @@ def verify_scheduled_platforms(
                 if dt and (max_dt is None or dt > max_dt):
                     max_dt = dt
             sched_plats.add(pk)
+    rename_info: Dict[str, Any] = {"renamed": False}
     if synced_cnt > 0:
         st_meta["prefill_platforms"] = pf_map
         st_meta["stage"] = "ready"
@@ -1588,9 +1589,18 @@ def verify_scheduled_platforms(
         st_meta["auto_archive_enabled"] = True
         st_meta["auto_archive_last_error"] = ""
         _write_status_meta(folder, st_meta)
+        if max_dt:
+            try:
+                folder, rename_info = _rename_episode_to_final(
+                    data_root, folder, publish_date=max_dt.strftime("%Y-%m-%d"),
+                )
+            except Exception as exc:
+                rename_info = {"renamed": False, "error": str(exc)[:240]}
     return {
         "ok": True,
         "synced_count": synced_cnt,
+        "folder_name": folder.name,
+        "rename": rename_info,
         "results": rows,
         "prefill_platforms": pf_map,
         "scheduled_publish_at": str(st_meta.get("scheduled_publish_at") or ""),

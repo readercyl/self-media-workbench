@@ -8,7 +8,7 @@ const TARGET_PLATFORMS = Array.isArray(cfg.platforms) && cfg.platforms.length
 
 const normText = s => String(s || "").replace(/[\s,，｜|!！?？：:·•\-—_()（）《》“”"'‘’]+/g, "").toLowerCase();
 const targetNorm = normText(TITLE);
-const targetPrefix = targetNorm.slice(0, 6);
+const targetPrefix = targetNorm.slice(0, 8);
 
 const PLAT_LIST = {
   xhs: {
@@ -45,7 +45,7 @@ function matchInText(rawText) {
   // 按标题附近片段提取定时状态和时间
   const normAll = normText(clean);
   const hitFull = normAll.includes(targetNorm);
-  const hitPrefix = !hitFull && targetPrefix.length >= 6 && normAll.includes(targetPrefix);
+  const hitPrefix = !hitFull && targetPrefix.length >= 8 && normAll.includes(targetPrefix);
   if (!hitFull && !hitPrefix) return { found: false };
 
   // 在原始文本里定位标题片段（允许少量标点/空格差异）
@@ -125,9 +125,9 @@ try {
           platform: pk,
           label: meta.label,
           found: true,
-          status: "scheduled",
+          status: "warning",
           scheduled_at: m.scheduled_at,
-          message: `后台作品列表已找到该作品（${m.scheduled_at}）`,
+          message: `后台列表已找到该作品（${m.scheduled_at}，未见定时字样，请核对是否已发布或审核中）`,
         });
       } else if (m.found) {
         results.push({

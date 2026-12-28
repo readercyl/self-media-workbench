@@ -2784,15 +2784,19 @@ function renderStudio() {
                   const eCnt = pfEntries.filter(r => r.status === 'error' || r.status === 'login_required').length;
                   const wCnt = pfEntries.filter(r => r.status === 'warning' || r.status === 'draft_exists').length;
                   const hasIssues = eCnt > 0 || wCnt > 0;
+                  const hasAnyRec = pfEntries.length > 0 || Boolean(ep.prefill_at);
+                  const recheckBtn = hasAnyRec
+                    ? `<button type="button" class="pub-reroll-btn" data-action="verify-scheduled" title="只读查后台作品列表核实是否已定时（绝不新建）">复核</button>`
+                    : '';
                   if (hasIssues) {
                     const txt = sCnt > 0
                       ? `成功 ${sCnt} · ${eCnt ? `失败 ${eCnt}` : `待核 ${wCnt}`}`
                       : (eCnt > 0 ? `失败 ${eCnt}${wCnt ? ` · 待核 ${wCnt}` : ''}` : `待核 ${wCnt} 端`);
-                    return `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0"><button type="button" class="pub-reroll-btn" data-action="verify-scheduled" title="只读查后台作品列表核实是否已定时（绝不新建）">复核</button><button type="button" id="pubErrPopBtn" class="pub-err-pop-btn ${eCnt === 0 ? 'is-warn' : ''}" data-action="toggle-pub-err-pop" title="点击查看各端报错与重试">${txt} ▾</button></span>`;
+                    return `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${recheckBtn}<button type="button" id="pubErrPopBtn" class="pub-err-pop-btn ${eCnt === 0 ? 'is-warn' : ''}" data-action="toggle-pub-err-pop" title="点击查看各端报错与重试">${txt} ▾</button></span>`;
                   }
-                  if (ep.scheduled_publish_at) return `<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em>`;
-                  if (oCnt > 0) return `<em class="pub-pushed-pill">✓ 已填齐</em>`;
-                  return ep.prefill_at ? `<em class="pub-pushed-pill">✓ 已预填 ${h(fmtPushTime(ep.prefill_at))}</em>` : '';
+                  if (ep.scheduled_publish_at) return `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${recheckBtn}<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em></span>`;
+                  if (oCnt > 0) return `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${recheckBtn}<em class="pub-pushed-pill">✓ 已填齐</em></span>`;
+                  return ep.prefill_at ? `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${recheckBtn}<em class="pub-pushed-pill">✓ 已预填 ${h(fmtPushTime(ep.prefill_at))}</em></span>` : '';
                 })()}
               </div>
               ${ep.auto_archive_last_error ? `<div class="push-err">自动归档异常：${h(ep.auto_archive_last_error)}</div>` : ''}
@@ -9561,11 +9565,14 @@ document.addEventListener('click', async e => {
             title: pubTitle,
             platforms: list,
           });
-          await loadState();
           const hit = Number(res?.synced_count || 0);
           if (hit > 0) {
+            if (res?.folder_name) studioEpKey = `ready:${res.folder_name}`;
+            if ($('modal')?.open) $('modal').close();
+            await loadState();
             toast(`✓ 已从后台核实并同步 ${hit} 端为「已定时」`, 4200);
           } else {
+            await loadState();
             const detail = (res?.results || []).map(r => `${r.label}：${r.found ? '已找到但未确认定时' : '未查到'}`).join(' · ');
             toast(`暂未核实到新定时（${detail || '可继续预填'}）`, 5200);
           }
@@ -10474,14 +10481,13 @@ document.addEventListener('change', async e => {
     persistPubSettingsPatch({ publish_declaration: pubSchedDraft.declaration }, true);
     return;
   }
-  if (['pubOptOrig', 'pubOptXhsAi', 'pubOptWxNoLoc', 'pubOptAutoSubmit', 'pubOptForceReplace'].includes(e.target.id) && pubSchedDraft) {
+  if (['pubOptOrig', 'pubOptXhsAi', 'pubOptWxNoLoc', 'pubOptForceReplace'].includes(e.target.id) && pubSchedDraft) {
     const on = Boolean(e.target.checked);
     const lbl = e.target.closest('.pub-chip-tog');
     if (lbl) lbl.classList.toggle('is-on', on);
     if (e.target.id === 'pubOptOrig') { pubSchedDraft.enableOriginal = on; persistPubSettingsPatch({ publish_enable_original: on }, true); }
     else if (e.target.id === 'pubOptXhsAi') { pubSchedDraft.xhsAiNote = on; persistPubSettingsPatch({ publish_xhs_ai_note: on }, true); }
     else if (e.target.id === 'pubOptWxNoLoc') { pubSchedDraft.wxHideLocation = on; persistPubSettingsPatch({ publish_wx_hide_location: on }, true); }
-    else if (e.target.id === 'pubOptAutoSubmit') { pubSchedDraft.autoSubmit = on; persistPubSettingsPatch({ publish_auto_submit: on }, true); }
     else if (e.target.id === 'pubOptForceReplace') { pubSchedDraft.forceReplace = on; }
     _savePubDraftSnapshot(pubSchedDraft);
     return;
