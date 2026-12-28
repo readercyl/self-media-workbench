@@ -2177,7 +2177,8 @@ function _minDyScheduleDate(jitterMins = 0) {
 function _rollPlatformSchedules(dateStr, baseTime, jitter) {
   const base = _parseLocalDT(`${dateStr} ${baseTime}`);
   const out = { xhs: '', dy: '', wx: '', bili: '' };
-  if (!base) return out;
+  const shifted = { xhs: false, dy: false, wx: false, bili: false };
+  if (!base) return { rolled: out, shifted };
   const j = Math.max(0, Math.min(30, Math.round(Number(jitter) || 0)));
   const defaults = { xhs: 2, dy: -1, wx: -1, bili: -5 };
   const dyMinMs = Date.now() + 125 * 60 * 1000;
@@ -2199,12 +2200,13 @@ function _rollPlatformSchedules(dateStr, baseTime, jitter) {
     }
     if (pk === 'dy' && dt.getTime() < dyMinMs) {
       dt = _minDyScheduleDate(j);
+      shifted.dy = true;
     }
     const formatted = _fmtLocalDT(dt);
     out[pk] = formatted;
     used.add(formatted);
   }
-  return out;
+  return { rolled: out, shifted };
 }
 function ensurePubSchedDraft(ep, forceReroll = false) {
   const epKey = ep ? `${ep.stage}:${ep.folder_name}` : '';
@@ -2212,6 +2214,7 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
   if (!pubSchedDraft || pubSchedDraft.epKey !== epKey) {
     const date = _defaultPublishDate(cfg.baseTime, ep);
     const sig = `${date}|${cfg.baseTime}|${cfg.jitter}`;
+    const rolledRes = _rollPlatformSchedules(date, cfg.baseTime, cfg.jitter);
     pubSchedDraft = {
       epKey,
       enabled: true,
@@ -2226,14 +2229,17 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
       wxHideLocation: cfg.wxHideLocation,
       biliPartition: cfg.biliPartition,
       platforms: { xhs: true, dy: true, wx: true, bili: true },
-      rolled: _rollPlatformSchedules(date, cfg.baseTime, cfg.jitter),
+      rolled: rolledRes.rolled,
+      shifted: rolledRes.shifted,
       sig,
     };
     return pubSchedDraft;
   }
   const sig = `${pubSchedDraft.date}|${pubSchedDraft.baseTime}|${pubSchedDraft.jitter}`;
   if (forceReroll || pubSchedDraft.sig !== sig) {
-    pubSchedDraft.rolled = _rollPlatformSchedules(pubSchedDraft.date, pubSchedDraft.baseTime, pubSchedDraft.jitter);
+    const rolledRes = _rollPlatformSchedules(pubSchedDraft.date, pubSchedDraft.baseTime, pubSchedDraft.jitter);
+    pubSchedDraft.rolled = rolledRes.rolled;
+    pubSchedDraft.shifted = rolledRes.shifted;
     pubSchedDraft.sig = sig;
   }
   return pubSchedDraft;
@@ -2278,15 +2284,14 @@ function _paintPubSchedTiles() {
 function _pubPlatTileHtml(k, lbl, d, rec) {
   const on = Boolean(d.platforms[k]);
   const full = d.rolled[k] || '';
-  const baseDt = _parseLocalDT(`${d.date} ${d.baseTime}`);
-  const dyDt = k === 'dy' ? _parseLocalDT(full) : null;
-  const dyShifted = Boolean(d.enabled && k === 'dy' && baseDt && dyDt && (dyDt.getTime() - baseDt.getTime() > (Math.max(0, Number(d.jitter) || 0) + 1) * 60 * 1000));
+  const dyShifted = Boolean(d.enabled && k === 'dy' && d.shifted?.dy);
   const timeTxt = d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填';
   const stCls = rec ? (rec.status === 'scheduled' ? 'is-sched' : (rec.status === 'ok' ? 'is-ok' : (rec.status === 'warning' ? 'is-warn' : (rec.status === 'draft_exists' ? 'is-skip' : 'is-err')))) : '';
   const stTxt = rec ? (rec.status === 'scheduled' ? '已定时' : (rec.status === 'ok' ? '已填' : (rec.status === 'warning' ? '待核' : (rec.status === 'draft_exists' ? '跳过' : '重试')))) : '';
   const tileCls = [
     'pub-plat-tile',
     on ? 'is-on' : 'is-off',
+    (on && dyShifted) ? 'is-shifted' : '',
     rec?.status === 'error' ? 'is-err' : '',
   ].filter(Boolean).join(' ');
   const tipParts = [
@@ -2302,7 +2307,8 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
       ${rec ? `<button type="button" class="pub-plat-st ${stCls}" data-action="retry-prefill-one" data-plat="${k}">${stTxt}</button>` : ''}
     </div>
     <div class="pub-plat-row2">
-      <span class="pub-plat-time">${h(dyShifted ? `${timeTxt} · 顺延` : timeTxt)}</span>
+      <span class="pub-plat-time">${h(timeTxt)}</span>
+      ${dyShifted ? '<span class="pub-shift-pill">已顺延</span>' : ''}
     </div>
   </div>`;
 }
@@ -9349,6 +9355,7 @@ document.addEventListener('click', async e => {
             const shifted = _minDyScheduleDate(Number(d.jitter || 0));
             platScheds.dy = _fmtLocalDT(shifted);
             d.rolled.dy = platScheds.dy;
+            d.shifted = { ...(d.shifted || {}), dy: true };
             _paintPubSchedTiles();
           }
         }

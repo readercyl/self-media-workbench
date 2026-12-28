@@ -861,6 +861,9 @@ select.pub-mini-in{padding-right:6px}
 .pub-plat-tile{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border-radius:10px;border:1px solid var(--border-strong);background:#fff;transition:all .14s;min-width:0;cursor:pointer;text-align:left}
 .pub-plat-tile:hover{border-color:rgba(47,84,235,.35)}
 .pub-plat-tile.is-on{border-color:rgba(47,84,235,.36);background:var(--blue-bg)}
+.pub-plat-tile.is-shifted{border-color:rgba(184,98,11,.36);background:var(--amber-bg)}
+.pub-plat-tile.is-shifted .pub-plat-time{color:var(--amber)}
+.pub-shift-pill{display:inline-flex;align-items:center;padding:1px 5px;border-radius:999px;background:rgba(184,98,11,.14);color:var(--amber);font-size:var(--fs-xs);font-weight:var(--fw-bold);line-height:1.25;white-space:nowrap;flex-shrink:0}
 .pub-plat-tile.is-off{opacity:.58;background:var(--surface-2)}
 .pub-plat-tile.is-warn{border-color:rgba(184,98,11,.42);background:var(--amber-bg)}
 .pub-plat-tile.is-err{border-color:rgba(217,48,37,.42);background:var(--red-bg)}
