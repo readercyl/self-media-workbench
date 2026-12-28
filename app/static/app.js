@@ -754,7 +754,7 @@ async function watchPushTask(taskId, folder) {
     const hasProblem = errRows.length > 0 || warnRows.length > 0;
     if (rows.length && goodCnt === 0) {
       const detail = [...errRows, ...warnRows]
-        .map(r => `${r.label || r.platform}：${String(r.message || r.status).slice(0, 60)}`)
+        .map(r => `${r.label || r.platform}：${humanizePrefillMsg(String(r.message || r.status).slice(0, 120), '')}`)
         .join('；');
       pushUI = { ...pushUI, status: 'failed', pct: 0, error: detail || '各端均未成功，请核对' };
       paintPush();
@@ -2383,7 +2383,7 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
     dyShifted ? '原定不足 2 小时，已自动顺延至当前 2 小时后' : '',
     rec?.account ? `@${rec.account}` : '',
     rec?.scheduled_at ? `已定 ${rec.scheduled_at}` : '',
-    rec?.message || '',
+    rec?.message ? humanizePrefillMsg(rec.message, lbl) : '',
   ].filter(Boolean);
   return `<div class="${tileCls}" data-plat-tile="${k}" title="${h(tipParts.join(' · '))}">
     <div class="pub-plat-row1">
@@ -8133,6 +8133,30 @@ function closeVideoModal() {
   }
 }
 
+function humanizePrefillMsg(raw, label = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/setInputFiles|matched 0 elements/i.test(s) && /upload|file|video/i.test(s)) {
+    return `${label ? `${label}` : ''}发布页未加载出视频上传框，请重试`;
+  }
+  if (/page\.goto.*timed out/i.test(s)) {
+    return `${label ? `${label}` : ''}发布页打开超时，请检查网络后重试`;
+  }
+  if (/intercepts pointer events/i.test(s)) {
+    return '页面有弹窗或底栏挡住输入框，未能点中';
+  }
+  if (/focus or selection is outside/i.test(s)) {
+    return '未能点中标题输入框，请重试';
+  }
+  if (/waitForFileChooser.*timed out/i.test(s)) {
+    return '没能打开文件选择框，请重试';
+  }
+  if (/timed out/i.test(s)) {
+    return '页面响应超时，请重试';
+  }
+  return s;
+}
+
 function _closePubErrPop() {
   const pop = $('pubErrPop');
   if (pop) pop.remove();
@@ -8158,8 +8182,9 @@ function _openPubErrPop(ep) {
       ${issues.map(({ k, lbl, r }) => {
         const isWarn = r.status === 'warning' || r.status === 'draft_exists';
         const stLbl = r.status === 'warning' ? '待核' : (r.status === 'draft_exists' ? '跳过' : (r.status === 'login_required' ? '未登录' : '失败'));
-        const msg = String(r.message || (Array.isArray(r.warnings) ? r.warnings.join('；') : '') || r.status).trim();
-        return `<button type="button" class="pub-err-row ${isWarn ? 'is-warn' : ''}" data-action="retry-prefill-one" data-plat="${k}">
+        const rawMsg = String(r.message || (Array.isArray(r.warnings) ? r.warnings.join('；') : '') || r.status).trim();
+        const msg = humanizePrefillMsg(rawMsg, lbl);
+        return `<button type="button" class="pub-err-row ${isWarn ? 'is-warn' : ''}" data-action="retry-prefill-one" data-plat="${k}" title="${h(rawMsg)}">
           <span class="pub-err-row-top"><span>${lbl} · ${stLbl}</span><span class="pub-err-row-act">单独重试</span></span>
           <span>${h(msg)}</span>
         </button>`;
@@ -9570,7 +9595,7 @@ document.addEventListener('click', async e => {
         const defSched = (d.rolled[plat] || `${d.date} ${d.baseTime}`).replace(' ', 'T');
         openModal(`
           <div class="modal-head"><h3>重试预填 · ${h(pMap[plat])}</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
-          ${rec.message ? `<div class="pf-err-box">${h(rec.message)}</div>` : ''}
+          ${rec.message ? `<div class="pf-err-box" title="${h(rec.message)}">${h(humanizePrefillMsg(rec.message, pMap[plat]))}</div>` : ''}
           <div class="modal-field"><span>内容声明</span>
             <select id="pfDecl">
               <option value="personal_opinion" ${d.declaration === 'personal_opinion' ? 'selected' : ''}>个人观点 / 仅供参考</option>

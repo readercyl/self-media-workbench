@@ -1580,6 +1580,32 @@ async function prefillBilibili(page) {
 
 const HANDLERS = { xhs: prefillXhs, dy: prefillDouyin, wx: prefillWechat, bili: prefillBilibili };
 
+function humanizePublishError(err, label) {
+  const s = String(err?.message || err || "").trim();
+  if (/^[\u4e00-\u9fa5]/.test(s) && !/page\.(?:click|fill|goto|setInputFiles|waitFor)/.test(s)) {
+    return s.slice(0, 120);
+  }
+  if (/setInputFiles|matched 0 elements/i.test(s) && /upload|file|video/i.test(s)) {
+    return `${label}发布页还没加载出视频上传框，请重试`;
+  }
+  if (/page\.goto.*timed out/i.test(s)) {
+    return `${label}发布页打开超时，请检查网络后重试`;
+  }
+  if (/intercepts pointer events/i.test(s)) {
+    return `${label}页面有弹窗或底栏挡住输入框，未能点中`;
+  }
+  if (/focus or selection is outside/i.test(s)) {
+    return `${label}未能点中标题输入框，请重试`;
+  }
+  if (/waitForFileChooser.*timed out/i.test(s)) {
+    return `${label}没能打开文件选择框，请重试`;
+  }
+  if (/timed out/i.test(s)) {
+    return `${label}页面响应超时，请重试`;
+  }
+  return `${label}未能自动完成，请重试或到发布页核对`;
+}
+
 const results = [];
 const spaceObjs = [];
 let createdSpace = null;
@@ -1671,7 +1697,7 @@ try {
         account: "",
         status: "error",
         warnings: [],
-        message: String(e?.message || e).slice(0, 180),
+        message: humanizePublishError(e, meta.label),
         url: meta.publishUrl,
       });
     }
