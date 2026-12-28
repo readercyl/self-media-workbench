@@ -2678,7 +2678,8 @@ function renderStudio() {
               <h3 class="card-title stage-col-title">四端发布配置</h3>
               ${v ? `<span class="tag blue">${v.size_mb} MB · ${covCount}/2 封</span>` : '<span class="tag amber">待导出 MP4</span>'}
             </div>
-            <div class="pub-fields">
+            <div class="pub-body-scroll">
+              <div class="pub-fields">
               <div class="copy-field">
                 <div class="cf-head">
                   <span class="copy-field-lbl">发布标题 · <b id="pubTitleLen" class="cf-len ${titleOver ? 'is-over' : ''}">${pubTitleVal.length}</b> / 20</span>
@@ -2743,34 +2744,29 @@ function renderStudio() {
                 <label class="pub-chip-tog ${pd.forceReplace ? 'is-on' : ''}"><input type="checkbox" id="pubOptForceReplace" ${pd.forceReplace ? 'checked' : ''}>覆写草稿</label>
               </div>
             </div>
+            </div>
 
             <div class="pub-foot">
               <div class="pub-channel">
-                <span class="pub-channel-left"><b id="pubSyncPlan">${h(ep.plan_file || '发布文案.md')}</b><button type="button" id="pubSyncState" class="sync-badge ${syncCls}" data-action="save-pub-meta" title="${h(pubMetaState.error || '改动已自动同步，点击可立即强刷')}">${syncTxt}</button>${(() => {
+                <span class="pub-channel-left"><b id="pubSyncPlan">${h(ep.plan_file || '发布文案.md')}</b><button type="button" id="pubSyncState" class="sync-badge ${syncCls}" data-action="save-pub-meta" title="${h(pubMetaState.error || '改动已自动同步，点击可立即强刷')}">${syncTxt}</button></span>
+                ${(() => {
                   const pfEntries = ['xhs', 'dy', 'wx', 'bili'].map(k => pfMap[k]).filter(Boolean);
                   const sCnt = pfEntries.filter(r => r.status === 'scheduled').length;
                   const oCnt = pfEntries.filter(r => r.status === 'ok').length;
                   const eCnt = pfEntries.filter(r => r.status === 'error' || r.status === 'login_required').length;
                   const wCnt = pfEntries.filter(r => r.status === 'warning' || r.status === 'draft_exists').length;
-                  if (ep.scheduled_publish_at && eCnt === 0 && wCnt === 0) return `<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em>`;
-                  if (sCnt > 0 && (eCnt > 0 || wCnt > 0)) return `<em class="pub-warn-pill">成功 ${sCnt} · ${eCnt ? `失败 ${eCnt}` : `待核 ${wCnt}`}</em>`;
-                  if (eCnt > 0) return `<em class="pub-fail-pill">× 失败 ${eCnt}${wCnt ? ` · 待核 ${wCnt}` : ''}</em>`;
-                  if (wCnt > 0) return `<em class="pub-warn-pill">! 待核 ${wCnt} 端</em>`;
-                  if (oCnt > 0) return `<em class="pub-pushed-pill">✓ 已填齐（待提交）</em>`;
+                  const hasIssues = eCnt > 0 || wCnt > 0;
+                  if (hasIssues) {
+                    const txt = sCnt > 0
+                      ? `成功 ${sCnt} · ${eCnt ? `失败 ${eCnt}` : `待核 ${wCnt}`}`
+                      : (eCnt > 0 ? `失败 ${eCnt}${wCnt ? ` · 待核 ${wCnt}` : ''}` : `待核 ${wCnt} 端`);
+                    return `<button type="button" id="pubErrPopBtn" class="pub-err-pop-btn ${eCnt === 0 ? 'is-warn' : ''}" data-action="toggle-pub-err-pop" title="点击查看各端报错与重试">${txt} ▾</button>`;
+                  }
+                  if (ep.scheduled_publish_at) return `<em class="pub-sched-pill">⏱ ${h(fmtPushTime(ep.scheduled_publish_at))}</em>`;
+                  if (oCnt > 0) return `<em class="pub-pushed-pill">✓ 已填齐</em>`;
                   return ep.prefill_at ? `<em class="pub-pushed-pill">✓ 已预填 ${h(fmtPushTime(ep.prefill_at))}</em>` : '';
-                })()}</span>
+                })()}
               </div>
-              ${(() => {
-                const issues = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']]
-                  .map(([k, lbl]) => ({ k, lbl, r: pfMap[k] }))
-                  .filter(({ r }) => r && (r.status === 'error' || r.status === 'login_required' || r.status === 'warning' || r.status === 'draft_exists'));
-                if (!issues.length) return '';
-                return `<div class="pub-err-list">${issues.map(({ k, lbl, r }) => {
-                  const isWarn = r.status === 'warning' || r.status === 'draft_exists';
-                  const msg = String(r.message || (Array.isArray(r.warnings) ? r.warnings.join('；') : '') || r.status).trim();
-                  return `<button type="button" class="pub-err-row ${isWarn ? 'is-warn' : ''}" data-action="retry-prefill-one" data-plat="${k}" title="点击单独重试${lbl}"><b>${lbl}：</b>${h(msg)}</button>`;
-                }).join('')}</div>`;
-              })()}
               ${ep.auto_archive_last_error ? `<div class="push-err">自动归档异常：${h(ep.auto_archive_last_error)}</div>` : ''}
               <div class="studio-btn-row">
                 <div id="pushWrap" class="push-wrap">${pushWrapHtml(ep)}</div>
@@ -8137,6 +8133,49 @@ function closeVideoModal() {
   }
 }
 
+function _closePubErrPop() {
+  const pop = $('pubErrPop');
+  if (pop) pop.remove();
+}
+function _openPubErrPop(ep) {
+  if ($('pubErrPop')) return _closePubErrPop();
+  const btn = $('pubErrPopBtn');
+  if (!btn || !ep) return;
+  const pfMap = ep.prefill_platforms || {};
+  const issues = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']]
+    .map(([k, lbl]) => ({ k, lbl, r: pfMap[k] }))
+    .filter(({ r }) => r && (r.status === 'error' || r.status === 'login_required' || r.status === 'warning' || r.status === 'draft_exists'));
+  if (!issues.length) return;
+  const pop = document.createElement('div');
+  pop.id = 'pubErrPop';
+  pop.className = 'pub-err-popover';
+  pop.innerHTML = `
+    <div class="pub-err-pop-head">
+      <span>各端异常详情（${issues.length} 端）</span>
+      <button type="button" class="pub-err-pop-close" data-action="close-pub-err-pop">关闭</button>
+    </div>
+    <div class="pub-err-list">
+      ${issues.map(({ k, lbl, r }) => {
+        const isWarn = r.status === 'warning' || r.status === 'draft_exists';
+        const stLbl = r.status === 'warning' ? '待核' : (r.status === 'draft_exists' ? '跳过' : (r.status === 'login_required' ? '未登录' : '失败'));
+        const msg = String(r.message || (Array.isArray(r.warnings) ? r.warnings.join('；') : '') || r.status).trim();
+        return `<button type="button" class="pub-err-row ${isWarn ? 'is-warn' : ''}" data-action="retry-prefill-one" data-plat="${k}">
+          <span class="pub-err-row-top"><span>${lbl} · ${stLbl}</span><span class="pub-err-row-act">单独重试</span></span>
+          <span>${h(msg)}</span>
+        </button>`;
+      }).join('')}
+    </div>`;
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const popW = popRect.width || 320;
+  const popH = popRect.height || 180;
+  const left = Math.max(10, Math.min(window.innerWidth - popW - 10, r.right - popW));
+  const openUp = r.top > popH + 14;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${openUp ? r.top - popH - 8 : Math.min(window.innerHeight - popH - 10, r.bottom + 8)}px`;
+}
+
 function _closePubTimePop() {
   const pop = $('pubTimePop');
   if (pop) pop.remove();
@@ -8504,6 +8543,9 @@ document.addEventListener('click', async e => {
       persistPubSettingsPatch({ publish_schedule_time: nextTime }, true);
     }
     return;
+  }
+  if ($('pubErrPop') && !e.target.closest('#pubErrPop') && !e.target.closest('#pubErrPopBtn')) {
+    _closePubErrPop();
   }
   if ($('pubTimePop') && !e.target.closest('#pubTimePop') && !e.target.closest('#pubTimeBtn')) {
     _closePubTimePop();
@@ -9447,6 +9489,12 @@ document.addEventListener('click', async e => {
         showCollectModal(state?.dashboard?.collected_at || '');
         return;
       }
+      case 'toggle-pub-err-pop':
+        _openPubErrPop(curEp);
+        return;
+      case 'close-pub-err-pop':
+        _closePubErrPop();
+        return;
       case 'toggle-pub-time-pop':
         _openPubTimePop();
         return;
@@ -9511,6 +9559,7 @@ document.addEventListener('click', async e => {
         return;
       }
       case 'retry-prefill-one': {
+        _closePubErrPop();
         if (!curEp) return;
         if (pushUI?.status === 'running') return toast('正在预填中，请稍候…');
         const plat = btn.dataset.plat;
@@ -10617,7 +10666,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && $('pubTimePop')) _closePubTimePop();
+  if (e.key === 'Escape') {
+    if ($('pubTimePop')) _closePubTimePop();
+    if ($('pubErrPop')) _closePubErrPop();
+  }
 });
 
 window.addEventListener('beforeunload', () => {
