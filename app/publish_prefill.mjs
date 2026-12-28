@@ -343,7 +343,7 @@ async function prefillXhs(page) {
           let card = eb.parentElement;
           for (let up = 0; up < 6 && card; up++) {
             const txt = (card.innerText || "").replace(/\s+/g, " ").trim();
-            if (txt.includes("保存于") || txt.includes("删除")) break;
+            if (txt.includes("保存于")) break;
             card = card.parentElement;
           }
           const cardTxt = (card?.innerText || "").replace(/\s+/g, " ").trim();
