@@ -154,6 +154,19 @@ async function waitUntil(fn, timeoutMs = 180000, stepMs = 1200) {
   return null;
 }
 
+// 老板规定：加载 10 秒找不到上传框/发布表单就自动刷新页面，最多试 2 次；仍失败就跳过
+async function loadPublishReady(page, publishUrl, checkFn, label, maxAttempts = 2, waitMs = 10000) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (attempt > 1) {
+      await emitProgress(`${label}未加载出上传框，刷新重试（${attempt}/${maxAttempts}）…`, 22);
+      await page.goto(publishUrl, { timeout: 30000, waitUntil: "domcontentloaded" }).catch(() => {});
+    }
+    const found = await waitUntil(checkFn, waitMs, 800);
+    if (found) return found;
+  }
+  return null;
+}
+
 async function setReactControlledInput(page, selector, value) {
   const ok = await page.evaluate(({ sel, val }) => {
     const el = document.querySelector(sel);
@@ -200,9 +213,9 @@ async function prefillXhs(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.xhs.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.xhs.publishUrl, { timeout: 30000 });
+    await page.goto(PLAT_META.xhs.publishUrl, { timeout: 30000, waitUntil: "domcontentloaded" }).catch(() => {});
   }
-  const initInfo = await waitUntil(async () => {
+  const initInfo = await loadPublishReady(page, PLAT_META.xhs.publishUrl, async () => {
     const info = await page.evaluate(() => ({
       url: location.href,
       txt: (document.body?.innerText || "").slice(0, 1200),
@@ -215,9 +228,9 @@ async function prefillXhs(page) {
     }));
     if (isLoginPage(info.url, info.txt) || info.hasUploadInput || info.titleVal.trim() !== "" || info.hasReupload) return info;
     return null;
-  }, 25000, 800);
+  }, "小红书", 2, 10000);
   if (!initInfo) {
-    throw new Error("小红书发布页加载超时，未检测到视频上传入口");
+    throw new Error("小红书连续刷新 2 次仍未加载出上传入口，已跳过");
   }
   if (isLoginPage(initInfo.url, initInfo.txt)) {
     return { status: "login_required", account: "", warnings, message: "小红书登录已过期，请在 ego lite 重新登录" };
@@ -239,15 +252,12 @@ async function prefillXhs(page) {
       return 'input[type="file"] >> nth=0';
     });
     await page.setInputFiles(uploadSel, [VIDEO_PATH]);
+    // 不死等上传进度条走完：标题输入框出现即可先行填表（提单前再确认上传完成）
     const ready = await waitUntil(async () => {
-      return await page.evaluate(() => {
-        const hasTitle = !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]');
-        const txt = document.body?.innerText || "";
-        return hasTitle && /重新上传|检测为/.test(txt);
-      });
-    }, 240000, 1500);
-    if (!ready) throw new Error("等待小红书视频上传解析超时");
-    await page.waitForTimeout(1000);
+      return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
+    }, 60000, 800);
+    if (!ready) throw new Error("等待小红书编辑表单出现超时");
+    await page.waitForTimeout(800);
   }
 
   // 1. 标题 + 话题（小红书 ≤10 个）
@@ -255,9 +265,24 @@ async function prefillXhs(page) {
   if (TITLE.length > 20) warnings.push(`标题 ${TITLE.length} 字超小红书 20 字建议`);
   const xhsTags = TAGS.slice(0, 10);
   if (BODY || xhsTags.length) {
+    await page.evaluate(() => {
+      const ed = document.querySelector(".tiptap.ProseMirror");
+      if (ed) ed.scrollIntoView({ block: "center" });
+    });
+    await page.waitForTimeout(250);
     await safeSetTextInRichEditor(
       page,
-      () => page.click(".tiptap.ProseMirror"),
+      async () => {
+        const pt = await page.evaluate(() => {
+          const ed = document.querySelector(".tiptap.ProseMirror");
+          if (!ed) return null;
+          ed.scrollIntoView({ block: "center" });
+          const r = ed.getBoundingClientRect();
+          return { x: Math.round(r.x + Math.min(80, r.width / 2)), y: Math.round(r.y + Math.min(24, r.height / 2)) };
+        });
+        if (pt) await page.mouse.click(pt.x, pt.y, { label: "focus XHS rich editor" });
+        else await page.click(".tiptap.ProseMirror");
+      },
       BODY,
       xhsTags,
       async () => await page.evaluate(() => {
@@ -273,15 +298,26 @@ async function prefillXhs(page) {
   const cov = COV_34 || COV_169;
   if (cov) {
     try {
-      const thumb = await page.evaluate(() => {
+      const scrolled = await page.evaluate(() => {
         for (const el of document.querySelectorAll("div.default, [class*=ai-cover-layout], [class*=cover-preview]")) {
           const r = el.getBoundingClientRect();
-          if (r.width >= 60 && r.width <= 220 && r.height >= 80 && r.height <= 260 && r.y < 420 && r.x > 200 && r.x < 650) {
+          if (r.width >= 60 && r.width <= 220 && r.height >= 80 && r.height <= 260) {
+            el.scrollIntoView({ block: "center" });
+            return true;
+          }
+        }
+        return false;
+      });
+      await page.waitForTimeout(300);
+      const thumb = scrolled ? await page.evaluate(() => {
+        for (const el of document.querySelectorAll("div.default, [class*=ai-cover-layout], [class*=cover-preview]")) {
+          const r = el.getBoundingClientRect();
+          if (r.width >= 60 && r.width <= 220 && r.height >= 80 && r.height <= 260 && r.y > 0 && r.y < window.innerHeight) {
             return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
           }
         }
         return null;
-      });
+      }) : null;
       if (thumb) {
         await page.mouse.move(thumb.x, thumb.y, { label: "hover XHS cover thumbnail" });
         await page.waitForTimeout(450);
@@ -323,12 +359,46 @@ async function prefillXhs(page) {
         sw.click();
         return "clicked";
       });
-      await page.waitForTimeout(700);
-      const snapModal = await page.snapshot();
-      const mCb = snapModal.match(/checkbox \[ref=(\d+)\]\s+container\s+text "我已阅读并同意"/);
-      const mBtn = snapModal.match(/button \[ref=(\d+), loc=role:button\[name="声明原创"\]\]/);
-      if (mCb) { await page.click("@" + mCb[1]); await page.waitForTimeout(250); }
-      if (mBtn) { assertSafeActionLabel("声明原创"); await page.click("@" + mBtn[1]); await page.waitForTimeout(600); }
+      if (origRes === "clicked") {
+        // 等原创须知弹窗真正出现 → 勾我已阅读并同意 → 点声明原创 → 等弹窗消失
+        const modalSeen = await waitUntil(async () => {
+          return await page.evaluate(() => {
+            const hasTxt = (document.body?.innerText || "").includes("我已阅读并同意");
+            const hasBtn = [...document.querySelectorAll("button")].some(b => (b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20);
+            return hasTxt || hasBtn;
+          });
+        }, 5000, 300);
+        if (modalSeen) {
+          await page.evaluate(() => {
+            const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => (c.parentElement?.parentElement?.innerText || "").includes("我已阅读并同意"));
+            if (cb && !cb.checked) cb.click();
+          });
+          await page.waitForTimeout(300);
+          const snapModal = await page.snapshot();
+          const mCb = snapModal.match(/checkbox (?:\[ref=|@)(\d+)\]?[\s\S]{0,80}(?:text )?"我已阅读并同意"/);
+          if (mCb) {
+            const alreadyCk = await page.evaluate(() => {
+              const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => (c.parentElement?.parentElement?.innerText || "").includes("我已阅读并同意"));
+              return Boolean(cb?.checked);
+            });
+            if (!alreadyCk) { await page.click("@" + mCb[1]); await page.waitForTimeout(300); }
+          }
+          const mBtn = snapModal.match(/button (?:\[ref=|@)(\d+)(?:,\s*loc=role:button\[name="声明原创"\])?\]?[\s\S]{0,30}"声明原创"/);
+          assertSafeActionLabel("声明原创");
+          if (mBtn) {
+            await page.click("@" + mBtn[1]);
+          } else {
+            await page.evaluate(() => {
+              const btn = [...document.querySelectorAll("button")].find(b => (b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20);
+              if (btn) btn.click();
+            });
+          }
+          await waitUntil(async () => {
+            return await page.evaluate(() => ![...document.querySelectorAll("button")].some(b => (b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20));
+          }, 5000, 300);
+          await page.waitForTimeout(400);
+        }
+      }
       const origAfter = await page.evaluate(() => {
         const lbl = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "原创声明");
         return lbl?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked ?? false;
@@ -381,13 +451,19 @@ async function prefillXhs(page) {
       });
       await page.waitForTimeout(700);
       if (swState === "ok") {
-        const dtRect = await page.evaluate(() => {
+        const dtScrolled = await page.evaluate(() => {
+          const el = [...document.querySelectorAll("input.d-text")].find(e => /^\d{4}-\d{2}-\d{2}/.test(e.value || ""));
+          if (!el) return false;
+          el.scrollIntoView({ block: "center" });
+          return true;
+        });
+        await page.waitForTimeout(300);
+        const dtRect = dtScrolled ? await page.evaluate(() => {
           const el = [...document.querySelectorAll("input.d-text")].find(e => /^\d{4}-\d{2}-\d{2}/.test(e.value || ""));
           if (!el) return null;
-          el.scrollIntoView({ block: "center" });
           const b = el.getBoundingClientRect();
           return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
-        });
+        }) : null;
         if (dtRect) {
           await page.mouse.click(dtRect.x, dtRect.y, { label: "focus XHS schedule input" });
           await page.waitForTimeout(300);
@@ -412,6 +488,10 @@ async function prefillXhs(page) {
 
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
+      const uploadedReady = await waitUntil(async () => await page.evaluate(() => /重新上传|检测为/.test(document.body?.innerText || "")), 180000, 1500);
+      if (!uploadedReady) {
+        warnings.push("小红书视频仍在上传中，未自动提交");
+      } else {
       const okGate = await page.evaluate((t) => {
         const origOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "原创声明")?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
         const schedOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "定时发布" && !e.closest("button"))?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
@@ -437,6 +517,7 @@ async function prefillXhs(page) {
         warnings.push("已点击小红书定时发布，但未检测到成功页，请核对");
       } else {
         warnings.push("小红书定时发布前校验未通过，未自动提交");
+      }
       }
     } catch (e) {
       warnings.push("小红书自动提交定时失败，请手动核对");
@@ -481,9 +562,9 @@ async function prefillDouyin(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.dy.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.dy.publishUrl, { timeout: 30000 });
+    await page.goto(PLAT_META.dy.publishUrl, { timeout: 30000, waitUntil: "domcontentloaded" }).catch(() => {});
   }
-  const initInfo = await waitUntil(async () => {
+  const initInfo = await loadPublishReady(page, PLAT_META.dy.publishUrl, async () => {
     const info = await page.evaluate(() => {
       const txt = document.body?.innerText || "";
       const accMatch = txt.match(/@([^\s\n]+)\s+\1创作的原声/) || txt.match(/@([^\s\n]{2,20})/);
@@ -503,9 +584,9 @@ async function prefillDouyin(page) {
     });
     if (isLoginPage(info.url, info.txt) || info.hasUploadInput || info.titleVal.trim() !== "" || info.hasUploaded) return info;
     return null;
-  }, 25000, 800);
+  }, "抖音", 2, 10000);
   if (!initInfo) {
-    throw new Error("抖音发布页加载超时，未检测到视频上传入口");
+    throw new Error("抖音连续刷新 2 次仍未加载出上传入口，已跳过");
   }
   if (isLoginPage(initInfo.url, initInfo.txt)) {
     return { status: "login_required", account: "", warnings, message: "抖音登录已过期，请在 ego lite 重新登录" };
@@ -526,24 +607,42 @@ async function prefillDouyin(page) {
       return 'input[type=file] >> nth=0';
     });
     await page.setInputFiles(dyUpSel, [VIDEO_PATH]);
+    // 不死等进度条走完：标题输入框出现即可先行填表（提单前再确认上传完成）
     const ready = await waitUntil(async () => {
-      return await page.evaluate(() => {
-        const hasTitle = !!document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]');
-        return hasTitle && /重新上传/.test(document.body?.innerText || "");
-      });
-    }, 240000, 1500);
-    if (!ready) throw new Error("等待抖音视频上传解析超时");
-    await page.waitForTimeout(1200);
+      return await page.evaluate(() => !!document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]'));
+    }, 60000, 800);
+    if (!ready) throw new Error("等待抖音编辑表单出现超时");
+    await page.waitForTimeout(800);
   }
 
   // 1. 标题 + 话题（抖音取前 5 个）
-  await page.fill('input[placeholder="填写作品标题，为作品获得更多流量"]', TITLE);
+  await page.evaluate(() => {
+    const el = document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]');
+    if (el) el.scrollIntoView({ block: "center" });
+  });
+  await page.waitForTimeout(250);
+  const dyTitleFilled = await setReactControlledInput(page, 'input[placeholder="填写作品标题，为作品获得更多流量"]', TITLE);
+  if (dyTitleFilled === false || dyTitleFilled !== TITLE) {
+    await page.click('input[placeholder="填写作品标题，为作品获得更多流量"]');
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(TITLE);
+  }
   if (TITLE.length > 30) warnings.push(`标题 ${TITLE.length} 字超抖音 30 字上限`);
   const dyTags = TAGS.slice(0, 5);
   if (BODY || dyTags.length) {
     await safeSetTextInRichEditor(
       page,
-      () => page.click('[contenteditable="true"].editor-kit-container'),
+      async () => {
+        const pt = await page.evaluate(() => {
+          const el = document.querySelector('[contenteditable="true"].editor-kit-container');
+          if (!el) return null;
+          el.scrollIntoView({ block: "center" });
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.x + Math.min(80, r.width / 2)), y: Math.round(r.y + Math.min(24, r.height / 2)) };
+        });
+        if (pt) await page.mouse.click(pt.x, pt.y, { label: "focus Douyin rich editor" });
+        else await page.click('[contenteditable="true"].editor-kit-container');
+      },
       BODY,
       dyTags,
       null,
@@ -679,6 +778,10 @@ async function prefillDouyin(page) {
 
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
+      const uploadedReady = await waitUntil(async () => await page.evaluate(() => /重新上传/.test(document.body?.innerText || "")), 180000, 1500);
+      if (!uploadedReady) {
+        warnings.push("抖音视频仍在上传中，未自动提交");
+      } else {
       const okGate = await page.evaluate((t) => {
         const schedOn = [...document.querySelectorAll("label")].find(l => (l.innerText || "").trim() === "定时发布")?.getAttribute("data-checked") === "true";
         const dtVal = document.querySelector('input[placeholder="日期和时间"]')?.value || "";
@@ -702,6 +805,7 @@ async function prefillDouyin(page) {
         warnings.push("已点击抖音定时发布，但未跳作品管理页，请核对");
       } else {
         warnings.push("抖音定时发布前校验未通过，未自动提交");
+      }
       }
     } catch (e) {
       warnings.push("抖音自动提交定时失败，请手动核对");
@@ -741,21 +845,21 @@ async function prefillWechat(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.wx.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.wx.publishUrl, { timeout: 30000 });
+    await page.goto(PLAT_META.wx.publishUrl, { timeout: 30000, waitUntil: "domcontentloaded" }).catch(() => {});
   }
-  const snap0 = await waitUntil(async () => {
+  const snap0 = await loadPublishReady(page, PLAT_META.wx.publishUrl, async () => {
     const s = await page.snapshot({ scope: "full_page" });
     if (/填写短标题|支持上传|扫码登录|login\.weixin|微信扫一扫/.test(s)) return s;
     return null;
-  }, 25000, 1000);
+  }, "视频号", 2, 10000);
   if (!snap0) {
-    throw new Error("视频号发布页加载超时，未检测到发布表单");
+    throw new Error("视频号连续刷新 2 次仍未加载出发布表单，已跳过");
   }
   if (/扫码登录|login\.weixin|微信扫一扫/.test(snap0) && !/填写短标题|支持上传/.test(snap0)) {
     return { status: "login_required", account: "", warnings, message: "微信视频号登录已过期，请在 ego lite 续登" };
   }
   const hasUploaded = /封面预览[\s\S]{0,160}编辑/.test(snap0) && /删除/.test(snap0);
-  const mShort0 = snap0.match(/textbox \[ref=(\d+), loc=css:input\[placeholder="填写短标题有机会获得更多流量"\]\](?:\s+text "([^"]*)")?/);
+  const mShort0 = snap0.match(/textbox (?:\[ref=|@)(\d+)(?:,\s*loc=css:input\[placeholder="填写短标题有机会获得更多流量"\])?\]?(?:\s+(?:text )?"([^"]*)")?/);
   const curShortVal = (mShort0 && mShort0[2] && mShort0[2] !== "填写短标题有机会获得更多流量") ? mShort0[2] : "";
   const hasFormDescArea = /添加描述/.test(snap0);
   const descHasRealText = Boolean(mShort0) && !hasFormDescArea;
@@ -783,7 +887,7 @@ async function prefillWechat(page) {
     }
   }
   if (!reusedVideo) {
-    const mUp = snap0.match(/button \[ref=(\d+)\][\s\S]{0,120}支持上传/);
+    const mUp = snap0.match(/button (?:\[ref=|@)(\d+)\]?[\s\S]{0,160}支持上传/);
     if (!mUp) throw new Error("未找到视频号上传入口");
     const chooserPromise = page.waitForFileChooser({ timeout: 10000 });
     await page.click("@" + mUp[1]);
@@ -797,12 +901,12 @@ async function prefillWechat(page) {
     await page.waitForTimeout(1000);
   }
 
-  // 1. 短标题净化（去竖线后副标题、逗号换空格、过滤不允许的符号） + 5 个话题
+  // 1. 短标题留空，完整标题与前 5 个话题隔一行写入视频介绍
   const snap1 = await page.snapshot({ scope: "full_page" });
-  const mAcc = snap1.match(/image\s+text "([^"\n]+)"\s+container[\s\S]{0,60}text "转发"/);
+  const mAcc = snap1.match(/image\s+(?:text )?"([^"\n]+)"\s+container[\s\S]{0,60}(?:text )?"转发"/);
   const account = mAcc ? mAcc[1] : "";
-  const mShort = snap1.match(/textbox \[ref=(\d+), loc=css:input\[placeholder="填写短标题有机会获得更多流量"\]\]/);
-  const mDesc = snap1.match(/container \[ref=(\d+)\]\s+text "添加描述"/);
+  const mShort = snap1.match(/textbox (?:\[ref=|@)(\d+)(?:,\s*loc=css:input\[placeholder="填写短标题有机会获得更多流量"\])?\]?/);
+  const mDesc = snap1.match(/container (?:\[ref=|@)(\d+)\]?(?:\s*\[editable\])?[^\n]*\n\s*(?:text )?"添加描述"/);
   const wxTagLine = TAGS.slice(0, 5).map(t => "#" + t).join(" ");
   const { wxShortTitle, fullDesc } = resolveWechatTitleAndDesc(TITLE, BODY, wxTagLine);
   if (mShort && wxShortTitle) {
@@ -819,15 +923,28 @@ async function prefillWechat(page) {
   const cov = COV_34 || COV_169;
   if (cov) {
     try {
+      const editScrolled = await page.evaluate(() => {
+        function walk(root) {
+          if (!root) return false;
+          for (const el of root.querySelectorAll("*")) {
+            if (el.children.length === 0 && (el.textContent || "").trim() === "编辑" && /edit-btn/.test(String(el.className || ""))) {
+              el.scrollIntoView({ block: "center" });
+              return true;
+            }
+            if (el.shadowRoot && walk(el.shadowRoot)) return true;
+          }
+          return false;
+        }
+        return walk(document);
+      });
+      await page.waitForTimeout(300);
       const editPos = await page.evaluate(() => {
         function walk(root) {
           if (!root) return null;
           for (const el of root.querySelectorAll("*")) {
-            if (el.children.length === 0 && (el.textContent || "").trim() === "编辑") {
+            if (el.children.length === 0 && (el.textContent || "").trim() === "编辑" && /edit-btn/.test(String(el.className || ""))) {
               const r = el.getBoundingClientRect();
-              if (r.width > 0 && r.height > 0 && r.x > 400 && r.y < 500) {
-                return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
-              }
+              if (r.width > 0 && r.height > 0) return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
             }
             if (el.shadowRoot) { const hit = walk(el.shadowRoot); if (hit) return hit; }
           }
@@ -838,6 +955,21 @@ async function prefillWechat(page) {
       if (editPos) {
         await page.mouse.click(editPos.x, editPos.y, { label: "click WeChat edit cover" });
         await page.waitForTimeout(1200);
+        await page.evaluate(() => {
+          function walk(root) {
+            if (!root) return false;
+            for (const el of root.querySelectorAll("*")) {
+              if (el.children.length === 0 && (el.textContent || "").trim() === "上传封面") {
+                el.scrollIntoView({ block: "center" });
+                return true;
+              }
+              if (el.shadowRoot && walk(el.shadowRoot)) return true;
+            }
+            return false;
+          }
+          return walk(document);
+        });
+        await page.waitForTimeout(250);
         const plusPos = await page.evaluate(() => {
           function walk(root) {
             if (!root) return null;
@@ -991,38 +1123,63 @@ async function prefillWechat(page) {
         }
         return walk(document);
       });
-      await page.waitForTimeout(700);
-      await page.evaluate(() => {
-        function walk(root) {
-          if (!root) return false;
-          for (const cb of root.querySelectorAll("input[type=checkbox]")) {
-            const t = (cb.parentElement?.parentElement?.innerText || "").replace(/\s+/g, " ");
-            if (t.includes("我已阅读并同意") && !cb.checked) cb.click();
-          }
-          for (const el of root.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
-          return false;
-        }
-        return walk(document);
-      });
-      await page.waitForTimeout(300);
-      const snapOrig = await page.snapshot();
-      const mOrigBtn = snapOrig.match(/button \[ref=(\d+), loc=role:button\[name="声明原创"\]\]/);
-      if (mOrigBtn) {
-        assertSafeActionLabel("声明原创");
-        await page.click("@" + mOrigBtn[1]);
-        await page.waitForTimeout(500);
-      } else {
-        await page.evaluate(() => {
-          function walk(r) {
-            for (const b of r.querySelectorAll("button")) {
-              if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) { b.click(); return true; }
+      if (origRes === "clicked") {
+        // 等视频号原创弹窗真正出现 → 勾选同意 → 精确点 BUTTON「声明原创」→ 等弹窗关闭
+        await waitUntil(async () => {
+          return await page.evaluate(() => {
+            function w(r) {
+              for (const b of r.querySelectorAll("button")) {
+                if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) return true;
+              }
+              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && w(el.shadowRoot)) return true;
+              return false;
             }
-            for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
+            return w(document);
+          });
+        }, 5000, 300);
+        await page.evaluate(() => {
+          function walk(root) {
+            if (!root) return false;
+            for (const cb of root.querySelectorAll("input[type=checkbox]")) {
+              const t = (cb.parentElement?.parentElement?.innerText || "").replace(/\s+/g, " ");
+              if (t.includes("我已阅读并同意") && !cb.checked) cb.click();
+            }
+            for (const el of root.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
             return false;
           }
           return walk(document);
         });
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(350);
+        const snapOrig = await page.snapshot();
+        const mOrigBtn = snapOrig.match(/button (?:\[ref=|@)(\d+)(?:,\s*loc=role:button\[name="声明原创"\])?\]?[\s\S]{0,30}"声明原创"/);
+        assertSafeActionLabel("声明原创");
+        if (mOrigBtn) {
+          await page.click("@" + mOrigBtn[1]);
+        } else {
+          await page.evaluate(() => {
+            function walk(r) {
+              for (const b of r.querySelectorAll("button")) {
+                if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) { b.click(); return true; }
+              }
+              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
+              return false;
+            }
+            return walk(document);
+          });
+        }
+        await waitUntil(async () => {
+          return await page.evaluate(() => {
+            function w(r) {
+              for (const b of r.querySelectorAll("button")) {
+                if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) return true;
+              }
+              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && w(el.shadowRoot)) return true;
+              return false;
+            }
+            return !w(document);
+          });
+        }, 5000, 300);
+        await page.waitForTimeout(400);
       }
       if (!origRes) warnings.push("未找到视频号声明原创复选框，请手动勾选");
     } catch (e) {
@@ -1104,17 +1261,24 @@ async function prefillBilibili(page) {
   let reusedVideo = false;
   const curUrl = await page.url();
   if (!PLAT_META.bili.isPublishUrl(curUrl)) {
-    await page.goto(PLAT_META.bili.publishUrl, { timeout: 25000 });
-    await page.waitForTimeout(2500);
+    await page.goto(PLAT_META.bili.publishUrl, { timeout: 30000, waitUntil: "domcontentloaded" }).catch(() => {});
   }
-  const initInfo = await page.evaluate(() => ({
-    url: location.href,
-    txt: (document.body?.innerText || "").slice(0, 1200),
-    titleVal: document.querySelector('input[placeholder="请输入稿件标题"]')?.value || "",
-    hasDone: /上传完成/.test(document.body?.innerText || ""),
-    hasTitleInput: !!document.querySelector('input[placeholder="请输入稿件标题"]'),
-    tagCount: document.querySelectorAll(".label-item-v2-container").length,
-  }));
+  const initInfo = await loadPublishReady(page, PLAT_META.bili.publishUrl, async () => {
+    const info = await page.evaluate(() => ({
+      url: location.href,
+      txt: (document.body?.innerText || "").slice(0, 1200),
+      titleVal: document.querySelector('input[placeholder="请输入稿件标题"]')?.value || "",
+      hasDone: /上传完成/.test(document.body?.innerText || ""),
+      hasTitleInput: !!document.querySelector('input[placeholder="请输入稿件标题"]'),
+      hasUploadInput: Boolean(document.querySelector('input[type="file"]')),
+      tagCount: document.querySelectorAll(".label-item-v2-container").length,
+    }));
+    if (isLoginPage(info.url, info.txt) || info.hasUploadInput || info.hasTitleInput) return info;
+    return null;
+  }, "B站", 2, 10000);
+  if (!initInfo) {
+    throw new Error("B站连续刷新 2 次仍未加载出上传入口，已跳过");
+  }
   if (isLoginPage(initInfo.url, initInfo.txt)) {
     return { status: "login_required", account: "", warnings, message: "B站登录已过期，请在 ego lite 重新登录" };
   }
@@ -1126,12 +1290,11 @@ async function prefillBilibili(page) {
   } else {
     if (!VIDEO_PATH) throw new Error("缺少成片 MP4 路径");
     await page.setInputFiles("input[type=file] >> nth=0", [VIDEO_PATH]);
+    // 不死等上传完成：标题框出现即可先填标题/标签/简介/封面/声明/分区/定时
     const ready = await waitUntil(async () => {
-      return await page.evaluate(() => {
-        return !!document.querySelector('input[placeholder="请输入稿件标题"]') && /上传完成/.test(document.body?.innerText || "");
-      });
-    }, 240000, 1500);
-    if (!ready) throw new Error("等待 B站视频上传完成超时");
+      return await page.evaluate(() => !!document.querySelector('input[placeholder="请输入稿件标题"]'));
+    }, 60000, 800);
+    if (!ready) throw new Error("等待 B站编辑表单出现超时");
     await page.waitForTimeout(800);
   }
 
@@ -1139,12 +1302,25 @@ async function prefillBilibili(page) {
   await page.fill('input[placeholder="请输入稿件标题"]', TITLE);
   if (TITLE.length > 80) warnings.push(`标题 ${TITLE.length} 字超 B站 80 字上限`);
 
+  // 严格遵守 B站 10 个标签硬上限：先读已有标签数并去重，绝不超量继续输入
   const tagSel = 'input[placeholder="按回车键Enter创建标签"] >> nth=0';
+  const existingTagInfo = await page.evaluate(() => {
+    const names = [...document.querySelectorAll(".label-item-v2-container")]
+      .map(el => (el.innerText || "").replace(/[×✕\s]+/g, "").trim())
+      .filter(Boolean);
+    return { count: names.length, names };
+  });
+  let curTagCount = existingTagInfo.count;
+  const existSet = new Set(existingTagInfo.names.map(s => s.toLowerCase()));
   for (const tag of TAGS.slice(0, 10)) {
+    if (curTagCount >= 10) break;
+    if (existSet.has(tag.toLowerCase())) continue;
     await page.click(tagSel);
     await page.fill(tagSel, tag);
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(220);
+    await page.waitForTimeout(260);
+    curTagCount = await page.evaluate(() => document.querySelectorAll(".label-item-v2-container").length);
+    existSet.add(tag.toLowerCase());
   }
   const biliBio = BILI_DESC || BODY || TITLE;
   if (biliBio) {
@@ -1294,32 +1470,56 @@ async function prefillBilibili(page) {
         });
         await page.waitForTimeout(500);
         if (timeOpened) {
-          await page.evaluate((tStr) => {
-            const [hh, mm] = tStr.split(":");
-            const items = (txt) => [...document.querySelectorAll(".time-picker *")].filter(e => {
-              if (e.children.length !== 0) return false;
-              if ((e.innerText || "").trim() !== txt) return false;
-              const r = e.getBoundingClientRect();
-              return r.width > 0 && r.height > 0 && r.top > 0;
-            }).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-            const hHits = items(hh);
-            if (hHits.length) {
-              hHits[0].scrollIntoView({ block: "center" });
-              hHits[0].click();
+          const [hhTarget, mmTarget] = sched.time.split(":");
+          const clickBiliColVal = async (isHour, val) => {
+            const scrolled = await page.evaluate(({ isH, v }) => {
+              const cols = [...document.querySelectorAll(".time-picker ul, .time-picker div")].filter(c => {
+                const kids = [...c.children].filter(k => /^\d{2}$/.test((k.innerText || "").trim()));
+                return kids.length >= (isH ? 20 : 10) && kids.length <= (isH ? 26 : 15);
+              });
+              const col = isH ? cols[0] : cols[cols.length - 1];
+              if (!col) return false;
+              const hit = [...col.children].find(k => (k.innerText || "").trim() === v);
+              if (!hit) return false;
+              hit.scrollIntoView({ block: "center" });
+              return true;
+            }, { isH: isHour, v: val });
+            if (!scrolled) return false;
+            await page.waitForTimeout(220);
+            const pt = await page.evaluate(({ isH, v }) => {
+              const cols = [...document.querySelectorAll(".time-picker ul, .time-picker div")].filter(c => {
+                const kids = [...c.children].filter(k => /^\d{2}$/.test((k.innerText || "").trim()));
+                return kids.length >= (isH ? 20 : 10) && kids.length <= (isH ? 26 : 15);
+              });
+              const col = isH ? cols[0] : cols[cols.length - 1];
+              const hit = col ? [...col.children].find(k => (k.innerText || "").trim() === v) : null;
+              if (!hit) return null;
+              const r = hit.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+            }, { isH: isHour, v: val });
+            if (pt) {
+              await page.mouse.click(pt.x, pt.y, { label: `pick Bili ${isHour ? "hour" : "min"} ${val}` });
+              await page.waitForTimeout(220);
+              return true;
             }
-            const mHits = items(mm);
-            if (mHits.length) {
-              // 按 X 坐标排序，最右侧一列是分钟列
-              const target = mHits[mHits.length - 1];
-              target.scrollIntoView({ block: "center" });
-              target.click();
-            }
-          }, sched.time);
-          await page.waitForTimeout(450);
+            return false;
+          };
+          await clickBiliColVal(true, hhTarget);
+          await clickBiliColVal(false, mmTarget);
+          // 点 B站「定时发布」文字标题收起时间面板
+          await page.evaluate(() => {
+            const lbl = [...document.querySelectorAll(".time-switch-wrp *, .time-container *")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "定时发布");
+            if (lbl) lbl.click();
+          });
           await page.keyboard.press("Escape").catch(() => {});
-          await page.waitForTimeout(300);
+          await page.waitForTimeout(350);
         }
-        const biliSchedNow = await page.evaluate(() => document.querySelector(".time-container")?.innerText?.replace(/\s+/g, " ").trim() || "");
+        const biliSchedNow = await page.evaluate(() => {
+          const vals = [...document.querySelectorAll(".time-picker p, .time-picker span, .time-container input")]
+            .map(e => ((e.value !== undefined ? e.value : e.innerText) || "").trim())
+            .filter(s => /^\d{2}:\d{2}$/.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s));
+          return vals.join(" ");
+        });
         if (!biliSchedNow.includes(sched.time)) {
           warnings.push(`B站定时时间待核对（当前 ${biliSchedNow || "空"}，目标 ${sched.full}）`);
         }
@@ -1333,6 +1533,10 @@ async function prefillBilibili(page) {
 
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
+      const uploadedReady = await waitUntil(async () => await page.evaluate(() => /上传完成/.test(document.body?.innerText || "")), 180000, 1500);
+      if (!uploadedReady) {
+        warnings.push("B站视频仍在上传中，未自动提交");
+      } else {
       const okGate = await page.evaluate(({ t, part }) => {
         const swOn = !!document.querySelector(".time-switch-wrp .switch-container-active");
         const txt = document.querySelector(".time-container")?.innerText || "";
@@ -1358,6 +1562,7 @@ async function prefillBilibili(page) {
         warnings.push("已点击B站投稿，但未检测到成功提示，请核对");
       } else {
         warnings.push("B站定时前校验未通过，未自动提交");
+      }
       }
     } catch (e) {
       warnings.push("B站自动提交定时失败，请手动核对");
