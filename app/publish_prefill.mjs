@@ -370,26 +370,50 @@ async function prefillXhs(page) {
         }, 5000, 300);
         if (modalSeen) {
           await page.evaluate(() => {
-            const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => (c.parentElement?.parentElement?.innerText || "").includes("我已阅读并同意"));
-            if (cb && !cb.checked) cb.click();
+            const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => {
+              const box = c.closest(".original-proto-wrapper, .agreement, .d-checkbox-wrapper, label, div");
+              const up = box?.parentElement;
+              return ((box?.innerText || "") + " " + (up?.innerText || "")).includes("我已阅读并同意");
+            });
+            if (cb && !cb.checked) {
+              const clickTarget = cb.closest("label") || cb.nextElementSibling || cb;
+              clickTarget.click();
+              if (!cb.checked) cb.click();
+            }
           });
-          await page.waitForTimeout(300);
+          await page.waitForTimeout(350);
           const snapModal = await page.snapshot();
           const mCb = snapModal.match(/checkbox (?:\[ref=|@)(\d+)\]?[\s\S]{0,80}(?:text )?"我已阅读并同意"/);
           if (mCb) {
             const alreadyCk = await page.evaluate(() => {
-              const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => (c.parentElement?.parentElement?.innerText || "").includes("我已阅读并同意"));
+              const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => {
+                const box = c.closest(".original-proto-wrapper, .agreement, .d-checkbox-wrapper, label, div");
+                return ((box?.innerText || "") + " " + (box?.parentElement?.innerText || "")).includes("我已阅读并同意");
+              });
               return Boolean(cb?.checked);
             });
             if (!alreadyCk) { await page.click("@" + mCb[1]); await page.waitForTimeout(300); }
           }
+          await waitUntil(async () => await page.evaluate(() => {
+            return [...document.querySelectorAll("button")].some(b =>
+              (b.innerText || "").trim() === "声明原创" &&
+              b.getBoundingClientRect().width > 20 &&
+              !b.disabled &&
+              !/disabled/i.test(String(b.className || ""))
+            );
+          }), 3000, 200);
           const mBtn = snapModal.match(/button (?:\[ref=|@)(\d+)(?:,\s*loc=role:button\[name="声明原创"\])?\]?[\s\S]{0,30}"声明原创"/);
           assertSafeActionLabel("声明原创");
           if (mBtn) {
             await page.click("@" + mBtn[1]);
           } else {
             await page.evaluate(() => {
-              const btn = [...document.querySelectorAll("button")].find(b => (b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20);
+              const btn = [...document.querySelectorAll("button")].find(b =>
+                (b.innerText || "").trim() === "声明原创" &&
+                b.getBoundingClientRect().width > 20 &&
+                !b.disabled &&
+                !/disabled/i.test(String(b.className || ""))
+              );
               if (btn) btn.click();
             });
           }
@@ -1124,12 +1148,13 @@ async function prefillWechat(page) {
         return walk(document);
       });
       if (origRes === "clicked") {
-        // 等视频号原创弹窗真正出现 → 勾选同意 → 精确点 BUTTON「声明原创」→ 等弹窗关闭
+        // 等视频号原创权益弹窗出现 → 勾选 .original-proto-wrapper 同意框 → 等「声明原创」取消禁用 → 精确点击 → 等弹窗关闭
         await waitUntil(async () => {
           return await page.evaluate(() => {
             function w(r) {
+              if (r.querySelector(".original-proto-wrapper")) return true;
               for (const b of r.querySelectorAll("button")) {
-                if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) return true;
+                if ((b.innerText || "").trim() === "声明原创") return true;
               }
               for (const el of r.querySelectorAll("*")) if (el.shadowRoot && w(el.shadowRoot)) return true;
               return false;
@@ -1137,49 +1162,76 @@ async function prefillWechat(page) {
             return w(document);
           });
         }, 5000, 300);
+        // 勾选所有匹配且未选中的「我已阅读并同意」复选框（覆盖 .original-proto-wrapper）
         await page.evaluate(() => {
           function walk(root) {
             if (!root) return false;
-            for (const cb of root.querySelectorAll("input[type=checkbox]")) {
-              const t = (cb.parentElement?.parentElement?.innerText || "").replace(/\s+/g, " ");
-              if (t.includes("我已阅读并同意") && !cb.checked) cb.click();
+            let hit = false;
+            for (const wrap of root.querySelectorAll(".original-proto-wrapper")) {
+              const cb = wrap.querySelector('input[type="checkbox"]');
+              const lbl = wrap.querySelector(".ant-checkbox-wrapper, label, .ant-checkbox-inner");
+              if (cb && !cb.checked) {
+                if (lbl) lbl.click();
+                if (!cb.checked) cb.click();
+                hit = true;
+              }
             }
-            for (const el of root.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
+            for (const cb of root.querySelectorAll('input[type="checkbox"]')) {
+              if (cb.checked) continue;
+              const box = cb.closest(".original-proto-wrapper, .protocol-wrap, .agreement");
+              if (box && (box.innerText || "").includes("我已阅读并同意")) {
+                (cb.closest("label") || cb).click();
+                if (!cb.checked) cb.click();
+                hit = true;
+              }
+            }
+            for (const el of root.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) hit = true;
+            return hit;
+          }
+          return walk(document);
+        });
+        await page.waitForTimeout(450);
+        // 等「声明原创」按钮去掉 weui-desktop-btn_disabled 后再点（优先点可见的，否则按 snapshot @ref）
+        const clickedModalBtn = await page.evaluate(() => {
+          function walk(r) {
+            const btns = [...r.querySelectorAll("button")].filter(b =>
+              (b.innerText || "").trim() === "声明原创" &&
+              !b.disabled &&
+              !/disabled/i.test(String(b.className || ""))
+            );
+            const vis = btns.find(b => {
+              const rect = b.getBoundingClientRect();
+              return rect.width > 20 && rect.height > 10;
+            });
+            if (vis) { vis.click(); return true; }
+            for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
             return false;
           }
           return walk(document);
         });
-        await page.waitForTimeout(350);
-        const snapOrig = await page.snapshot();
-        const mOrigBtn = snapOrig.match(/button (?:\[ref=|@)(\d+)(?:,\s*loc=role:button\[name="声明原创"\])?\]?[\s\S]{0,30}"声明原创"/);
-        assertSafeActionLabel("声明原创");
-        if (mOrigBtn) {
-          await page.click("@" + mOrigBtn[1]);
-        } else {
-          await page.evaluate(() => {
-            function walk(r) {
-              for (const b of r.querySelectorAll("button")) {
-                if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) { b.click(); return true; }
+        if (!clickedModalBtn) {
+          const snapOrig = await page.snapshot();
+          const mOrigBtn = snapOrig.match(/button (?:\[ref=|@)(\d+)(?:,\s*loc=role:button\[name="声明原创"\])?\]?[\s\S]{0,30}"声明原创"/);
+          assertSafeActionLabel("声明原创");
+          if (mOrigBtn) {
+            await page.click("@" + mOrigBtn[1]);
+          } else {
+            await page.evaluate(() => {
+              function walk(r) {
+                for (const b of r.querySelectorAll("button")) {
+                  if ((b.innerText || "").trim() === "声明原创" && !/disabled/i.test(String(b.className || ""))) {
+                    b.click();
+                    return true;
+                  }
+                }
+                for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
+                return false;
               }
-              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
-              return false;
-            }
-            return walk(document);
-          });
+              return walk(document);
+            });
+          }
         }
-        await waitUntil(async () => {
-          return await page.evaluate(() => {
-            function w(r) {
-              for (const b of r.querySelectorAll("button")) {
-                if ((b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20) return true;
-              }
-              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && w(el.shadowRoot)) return true;
-              return false;
-            }
-            return !w(document);
-          });
-        }, 5000, 300);
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(600);
       }
       if (!origRes) warnings.push("未找到视频号声明原创复选框，请手动勾选");
     } catch (e) {
