@@ -177,14 +177,29 @@ def _enrich_dashboard_and_pipeline(dash: dict, pipe: dict):
                 dy["rec_source_pct"] = round(hot * 100, 1)
 
 
+def _asset_version(assets_dir: Path) -> str:
+    parts = []
+    for name in ("index.html", "app.js", "styles.css"):
+        p = assets_dir / name
+        try:
+            st = p.stat()
+            parts.append(f"{name}:{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append(f"{name}:0:0")
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
 def _data_revision(root: Path) -> str:
     parts = []
     for rel in (
+        "config.json",
         "cases.json",
         "creators.json",
         "topics.json",
         "deals.json",
         "cocreate.json",
+        "workbench.db",
+        "workbench.db-wal",
         ".ai/wb_meta_sync.json",
         ".ai/metrics_briefings.json",
         ".ai/metrics_schedule_state.json",
@@ -208,6 +223,7 @@ def _data_revision(root: Path) -> str:
         mdir / "prediction" / "training_report.json",
         mdir / "prediction" / "public_priors.json",
         mdir / "workbench.db",
+        mdir / "workbench.db-wal",
     ]
     for stage_name in ("生产中", "已发布"):
         sdir = proj / stage_name
@@ -216,10 +232,16 @@ def _data_revision(root: Path) -> str:
             for child in sorted(sdir.iterdir(), key=lambda x: x.name):
                 if child.is_dir() and not child.name.startswith("."):
                     watch_paths.append(child)
-                    for marker in (".workbench_status.json", "发布文案.md", "策划方案.md"):
+                    for marker in (".workbench_status.json", "发布文案.md", "策划方案.md", "文案与标题.md", "立项记录.md", "口播稿.md"):
                         mp = child / marker
                         if mp.exists():
                             watch_paths.append(mp)
+                    try:
+                        for f in sorted(child.iterdir(), key=lambda x: x.name):
+                            if f.is_file() and f.suffix.lower() in (".mp4", ".png", ".jpg", ".jpeg", ".webp"):
+                                watch_paths.append(f)
+                    except OSError:
+                        pass
         except OSError:
             pass
     try:
@@ -408,7 +430,12 @@ def serve(root, port=0, builder=None, workspace=None):
                     return self.send_error(404)
                 return _serve_file_with_range(self, target)
             if path == "/api/health":
-                return self.reply({"ok": True, "version": VERSION, "data_revision": _data_revision(root)}, head_only=head_only)
+                return self.reply({
+                    "ok": True,
+                    "version": VERSION,
+                    "data_revision": _data_revision(root),
+                    "asset_version": _asset_version(assets),
+                }, head_only=head_only)
             if path == "/api/setup/status":
                 st = Store(root)
                 try:
@@ -497,10 +524,11 @@ def serve(root, port=0, builder=None, workspace=None):
                     ticks = 0
                     while not stop_scheduler.is_set() and ticks < 150:
                         cur_rev = _data_revision(root)
+                        cur_asset = _asset_version(assets)
                         cur_active = bool(manager.has_any_active())
-                        sig = (cur_rev, cur_active)
+                        sig = (cur_rev, cur_asset, cur_active)
                         if sig != last_sig:
-                            payload_s = json.dumps({"revision": cur_rev, "has_active": cur_active}, ensure_ascii=False, separators=(",", ":"))
+                            payload_s = json.dumps({"revision": cur_rev, "asset_version": cur_asset, "has_active": cur_active}, ensure_ascii=False, separators=(",", ":"))
                             self.wfile.write(f"event: state\ndata: {payload_s}\n\n".encode("utf-8"))
                             self.wfile.flush()
                             last_sig = sig

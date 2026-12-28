@@ -865,13 +865,24 @@ async function probeServerHealth({ reloadOnRecover = false, notify = false } = {
       return true;
     }
     const rev = String(d?.data_revision || '');
-    const studioPlaying = Boolean($('studioVideo') && !$('studioVideo').paused && !$('studioVideo').ended);
-    const uiBusy = Boolean($('modal')?.open || $('confirmDlg')?.open || $('videoDlg')?.open || isComposingSearch || isAnyInputFocused() || studioPlaying);
-    if (reloadOnRecover && rev && lastDataRevision && rev !== lastDataRevision && !uiBusy) {
-      await loadState();
-      lastDataRevision = rev;
-      toast('工作台数据已自动同步');
-      return true;
+    const av = String(d?.asset_version || '');
+    if (av) {
+      if (_lastAssetVersion && av !== _lastAssetVersion) {
+        _pendingAssetReload = true;
+        if (reloadOnRecover && await _flushPendingLiveReload()) return true;
+      } else if (!_lastAssetVersion) {
+        _lastAssetVersion = av;
+      }
+    }
+    const uiBusy = _isUiBusyForLiveReload();
+    if (reloadOnRecover && rev && lastDataRevision && rev !== lastDataRevision) {
+      if (uiBusy) {
+        _pendingLiveReload = true;
+      } else {
+        await loadState({ force: true });
+        lastDataRevision = rev;
+        return true;
+      }
     }
     if (rev && !lastDataRevision) lastDataRevision = rev;
     if (!wasOnline || notify) renderHeader();
@@ -10862,6 +10873,43 @@ window.addEventListener('resize', () => {
 syncBackToTop();
 
 let _eventsEs = null;
+let _eventsRetryTimer = 0;
+let _lastAssetVersion = '';
+let _pendingLiveReload = false;
+let _pendingAssetReload = false;
+
+function _isUiBusyForLiveReload() {
+  const studioPlaying = Boolean($('studioVideo') && !$('studioVideo').paused && !$('studioVideo').ended);
+  return Boolean(
+    $('modal')?.open || $('confirmDlg')?.open || $('videoDlg')?.open ||
+    isComposingSearch || isAnyInputFocused() || studioPlaying ||
+    Boolean(pubMetaState?.dirty)
+  );
+}
+
+async function _flushPendingLiveReload() {
+  if (_isUiBusyForLiveReload()) return false;
+  if (_pendingAssetReload) {
+    _pendingAssetReload = false;
+    window.location.reload();
+    return true;
+  }
+  if (_pendingLiveReload) {
+    _pendingLiveReload = false;
+    await loadState({ force: true }).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
+function _scheduleEventsReconnect(delayMs = 2500) {
+  if (_eventsRetryTimer) return;
+  _eventsRetryTimer = setTimeout(() => {
+    _eventsRetryTimer = 0;
+    if (!document.hidden) connectEventsSSE();
+  }, delayMs);
+}
+
 function connectEventsSSE() {
   if (typeof EventSource === 'undefined' || _eventsEs) return;
   try {
@@ -10871,22 +10919,49 @@ function connectEventsSSE() {
       try {
         const d = JSON.parse(ev.data || '{}');
         serverOnline = true;
+        if (d.asset_version) {
+          if (_lastAssetVersion && d.asset_version !== _lastAssetVersion) {
+            _pendingAssetReload = true;
+            _flushPendingLiveReload();
+            return;
+          }
+          if (!_lastAssetVersion) _lastAssetVersion = d.asset_version;
+        }
         if (d.revision && lastDataRevision && d.revision !== lastDataRevision) {
-          const studioPlaying = Boolean($('studioVideo') && !$('studioVideo').paused && !$('studioVideo').ended);
-          const uiBusy = Boolean($('modal')?.open || $('confirmDlg')?.open || $('videoDlg')?.open || isComposingSearch || isAnyInputFocused() || studioPlaying);
-          if (!uiBusy) {
+          if (_isUiBusyForLiveReload()) {
+            _pendingLiveReload = true;
+          } else {
             loadState({ force: true }).catch(() => {});
           }
+        } else if (d.revision && !lastDataRevision) {
+          lastDataRevision = d.revision;
         }
       } catch {}
     });
     es.onerror = () => {
       try { es.close(); } catch {}
       _eventsEs = null;
+      _scheduleEventsReconnect(2500);
     };
   } catch {
     _eventsEs = null;
+    _scheduleEventsReconnect(4000);
   }
 }
+
+document.addEventListener('focusout', () => {
+  setTimeout(() => { _flushPendingLiveReload(); }, 350);
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    if (!_eventsEs) connectEventsSSE();
+    _flushPendingLiveReload();
+  }
+});
+setInterval(() => {
+  if (!document.hidden && (_pendingLiveReload || _pendingAssetReload)) {
+    _flushPendingLiveReload();
+  }
+}, 4000);
 
 loadSetupStatus().finally(() => loadState().then(() => connectEventsSSE()).catch(err => toast(err.message)));
