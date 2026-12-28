@@ -86,44 +86,59 @@ function sanitizeWechatShortTitle(raw) {
   return s;
 }
 
+function wechatShortTitleWeight(str) {
+  // 视频号短标题按中文=1、半角字母/数字/空格=0.5 计，上限 16
+  let w = 0;
+  for (const ch of String(str || "")) {
+    w += /[\x00-\x7F]/.test(ch) ? 0.5 : 1;
+  }
+  return w;
+}
+
 function buildWechatShortTitle(rawTitle) {
   let raw = String(rawTitle || "").trim();
   if (!raw) return "";
   if (/[｜|]/.test(raw)) raw = raw.split(/[｜|]/)[0].trim();
-  // 用占位符标记原逗号位置，尽量保留该处的单个停顿空格
+  // 用占位符标记原逗号位置，保留该处停顿空格；先取消非逗号处（如中英文之间）的空格
   const withMark = raw.replace(/[,，]+/g, "\u0001");
   let s = withMark
     .replace(/[^\u4e00-\u9fa5A-Za-z0-9\s\u0001《》“”"'‘’：:+＋?？%％℃°]/g, "")
     .replace(/[ \t\u0001]*\u0001[ \t\u0001]*/g, "\u0001")
-    .replace(/[ \t]+/g, " ")
+    .replace(/[ \t]+/g, "")
     .replace(/^\u0001+|\u0001+$/g, "")
     .trim();
-  const restore = str => str.replace(/\u0001+/g, " ").replace(/\s+/g, " ").trim();
-  if (restore(s).length <= 16) return restore(s);
+  const restore = str => str.replace(/\u0001+/g, " ").replace(/[ \t]+/g, " ").trim();
+  const okLen = str => wechatShortTitleWeight(restore(str)) <= 16;
+  if (okLen(s)) return restore(s);
 
-  // 第 1 步：先去掉非逗号处的普通空格（如英文 AI 两侧空格），保留原逗号处的停顿空格
-  let cur = s.replace(/[ \t]+/g, "").replace(/[？?：:]+$/g, "");
-  if (restore(cur).length <= 16) return restore(cur);
+  // 仍超 16（加权）：去掉句尾标点与最小语义填充词，继续保留原逗号空格
+  let cur = s.replace(/[？?：:]+$/g, "");
+  if (okLen(cur)) return restore(cur);
 
-  // 第 2 步：仍超 16 字，按影响原意最小顺序去掉常见填充词，继续保留原逗号空格
   const fillers = ["其实", "到底", "真的", "一个", "这个", "那个", "一下", "如果", "只要", "就是", "还是", "而且", "然后", "的", "了", "呢", "吗", "啊", "吧"];
   for (const w of fillers) {
-    if (restore(cur).length <= 16) break;
+    if (okLen(cur)) break;
     if (cur.includes(w)) {
       const next = cur.replace(w, "");
-      if (restore(next).length >= 6) cur = next;
+      if (wechatShortTitleWeight(restore(next)) >= 6) cur = next;
     }
   }
-  if (restore(cur).length <= 16) return restore(cur);
+  if (okLen(cur)) return restore(cur);
 
-  // 第 3 步：仍超 16 字，尝试去掉原逗号处的空格
+  // 仍超 16：尝试去掉原逗号处的空格
   const noGap = restore(cur).replace(/\s+/g, "");
-  if (noGap.length <= 16) return noGap;
+  if (wechatShortTitleWeight(noGap) <= 16) return noGap;
 
-  // 第 4 步：兜底截断到 16 字（尽量不切碎末尾英文词）
-  const cut = noGap.slice(0, 16);
-  const cleanCut = cut.replace(/[A-Za-z0-9]+$/, (m, offset) => (offset >= 10 && /[A-Za-z0-9]/.test(noGap[16] || "") ? "" : m)).trim();
-  return (cleanCut.length >= 6 ? cleanCut : cut).slice(0, 16);
+  // 兜底按加权 16 截断（尽量不切碎末尾英文词）
+  let out = "";
+  let w = 0;
+  for (const ch of noGap) {
+    const cw = /[\x00-\x7F]/.test(ch) ? 0.5 : 1;
+    if (w + cw > 16) break;
+    out += ch;
+    w += cw;
+  }
+  return out.trim();
 }
 
 function resolveWechatTitleAndDesc(rawTitle, rawBody, tagLine) {
