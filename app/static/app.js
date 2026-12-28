@@ -6648,6 +6648,119 @@ function renderLabPlatBili(cur, missInfo) {
   </div>`;
 }
 
+function renderLabCumulativeBar(videos) {
+  const list = Array.isArray(videos) ? videos : [];
+  const hasAny = v => Boolean(v && (v.xhs || v.dy || v.wx || v.bili));
+  const trackedCnt = list.filter(hasAny).length;
+  const nOf = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+  const plats = {
+    xhs:  { id: 'xhs',  name: '小红书', n: 0, plays: 0, likes: 0, favs: 0, shares: 0, comments: 0, imp: 0 },
+    dy:   { id: 'dy',   name: '抖音',   n: 0, plays: 0, likes: 0, favs: 0, shares: 0, comments: 0 },
+    wx:   { id: 'wx',   name: '视频号', n: 0, plays: 0, likes: 0, heart: 0, shares: 0, comments: 0 },
+    bili: { id: 'bili', name: 'B站',    n: 0, plays: 0, likes: 0, favs: 0, shares: 0, comments: 0, coins: 0, danmaku: 0 },
+  };
+
+  for (const v of list) {
+    if (v?.xhs) {
+      const r = v.xhs, p = plats.xhs;
+      p.n++; p.plays += nOf(r.views); p.imp += nOf(r.imp);
+      p.likes += nOf(r.likes); p.favs += nOf(r.favs);
+      p.shares += nOf(r.shares); p.comments += nOf(r.comments);
+    }
+    if (v?.dy) {
+      const r = v.dy, p = plats.dy;
+      p.n++; p.plays += nOf(r.plays);
+      p.likes += nOf(r.likes); p.favs += nOf(r.favs);
+      p.shares += nOf(r.shares); p.comments += nOf(r.comments);
+    }
+    if (v?.wx) {
+      const r = v.wx, p = plats.wx;
+      p.n++; p.plays += nOf(r.plays);
+      p.likes += nOf(r.thumb_like); p.heart += nOf(r.recommend_heart);
+      p.shares += nOf(r.forwards); p.comments += nOf(r.comments);
+    }
+    if (v?.bili) {
+      const r = v.bili, p = plats.bili;
+      p.n++; p.plays += nOf(r.plays);
+      p.likes += nOf(r.likes); p.favs += nOf(r.favs);
+      p.shares += nOf(r.shares); p.comments += nOf(r.comments);
+      p.coins += nOf(r.coins); p.danmaku += nOf(r.danmaku);
+    }
+  }
+
+  const ordered = [plats.xhs, plats.dy, plats.wx, plats.bili];
+  const totPlays = ordered.reduce((s, p) => s + p.plays, 0);
+  const totLikes = ordered.reduce((s, p) => s + p.likes, 0);
+  const totFavs = plats.xhs.favs + plats.dy.favs + plats.bili.favs;
+  const totShares = ordered.reduce((s, p) => s + p.shares, 0);
+  const totComments = ordered.reduce((s, p) => s + p.comments, 0);
+  const wxHeart = plats.wx.heart;
+  const biliCoins = plats.bili.coins;
+  const totInter = totLikes + wxHeart + totFavs + totShares + totComments + biliCoins;
+  const totInterRate = totPlays > 0 ? `${(totInter / totPlays * 100).toFixed(2)}%` : '—';
+  const totAvgPlays = trackedCnt > 0 ? Math.round(totPlays / trackedCnt) : 0;
+
+  const miniRow = items => `<div class="lab-cum-minis">${items.map(([lbl, val]) => `<span class="lab-cum-mini"><em>${lbl}</em><b class="num">${compact(val)}</b></span>`).join('')}</div>`;
+
+  const totalTip = `已收录作品累计｜篇均播放 ${fmtNum(totAvgPlays)}｜总互动 ${fmtNum(totInter)}（赞 ${fmtNum(totLikes)} + 心 ${fmtNum(wxHeart)} + 藏 ${fmtNum(totFavs)} + 转 ${fmtNum(totShares)} + 评 ${fmtNum(totComments)} + 币 ${fmtNum(biliCoins)}）`;
+
+  const xhsAccLf = state.dashboard?.account_summary?.xhs?.faved_and_liked;
+  const platCardsHtml = ordered.map(p => {
+    const avg = p.n > 0 ? Math.round(p.plays / p.n) : null;
+    const sharePct = totPlays > 0 ? `${Math.round(p.plays / totPlays * 100)}%` : '—';
+    const inter = p.likes + (p.heart || 0) + (p.favs || 0) + p.shares + p.comments + (p.coins || 0);
+    const interRate = p.plays > 0 ? `${(inter / p.plays * 100).toFixed(2)}%` : '—';
+    const extras = [];
+    if (p.id === 'xhs') {
+      if (p.imp > 0) extras.push(`曝光 ${fmtNum(p.imp)}`);
+      if (xhsAccLf != null) extras.push(`号内总赞藏 ${fmtNum(xhsAccLf)}`);
+    } else if (p.id === 'wx') {
+      extras.push(`小红心 ${fmtNum(p.heart)}`);
+      if (p.plays > 0) extras.push(`转发率 ${(p.shares / p.plays * 100).toFixed(2)}%`);
+    } else if (p.id === 'bili') {
+      extras.push(`投币 ${fmtNum(p.coins)}`);
+      extras.push(`弹幕 ${fmtNum(p.danmaku)}`);
+    }
+    const tip = `${p.name}累计（${p.n} 篇）｜占全端 ${sharePct}｜互动 ${fmtNum(inter)}（${interRate}）${extras.length ? `｜${extras.join(' · ')}` : ''}`;
+    const pairs = p.id === 'wx'
+      ? [['赞', p.likes], ['心', p.heart], ['转', p.shares], ['评', p.comments]]
+      : [['赞', p.likes], ['藏', p.favs], ['转', p.shares], ['评', p.comments]];
+    return `<button type="button" class="lab-cum-cell lab-cum-plat is-p-${p.id} ${labPlat === p.id ? 'is-active' : ''}" data-lab-plat="${p.id}" title="${h(tip)}">
+      <div class="lab-cum-head">
+        <span class="lab-cum-brand">${platLogo(p.id, 'plat-logo-sm')}<span>${p.name}</span></span>
+        <span class="lab-cum-cnt num">${p.n} 篇</span>
+      </div>
+      <div class="lab-cum-main">
+        <b class="num">${p.n > 0 ? fmtNum(p.plays) : '—'}</b>
+        <span class="lab-cum-sub num">${avg != null ? `均 ${fmtNum(avg)}` : '待采'}</span>
+      </div>
+      ${miniRow(pairs)}
+    </button>`;
+  }).join('');
+
+  return `<div class="lab-cum-sticky">
+    <section class="card lab-cum-bar" aria-label="四端累计作品数据">
+      <div class="lab-cum-cell lab-cum-total" title="${h(totalTip)}">
+        <div class="lab-cum-head">
+          <span class="lab-cum-brand"><b>全端累计</b></span>
+          <span class="lab-cum-badges">
+            <span class="tag tag-xs">${trackedCnt} 期</span>
+            <span class="tag tag-xs blue num">互动率 ${totInterRate}</span>
+          </span>
+        </div>
+        <div class="lab-cum-main">
+          <b class="num">${trackedCnt > 0 ? fmtNum(totPlays) : '—'}</b>
+          <span class="lab-cum-unit">播放</span>
+          <span class="lab-cum-sub num">互动 ${fmtNum(totInter)}</span>
+        </div>
+        ${miniRow([['赞', totLikes], ['藏', totFavs], ['转', totShares], ['评', totComments]])}
+      </div>
+      ${platCardsHtml}
+    </section>
+  </div>`;
+}
+
 function renderLab() {
   const videos = state.dashboard?.videos || [];
   const bm = state.dashboard?.benchmarks || {};
@@ -6689,7 +6802,9 @@ function renderLab() {
     : labPlat === 'wx' ? renderLabPlatWx(cur, missLbl('wx', '本期未发视频号'))
     : renderLabPlatBili(cur, missLbl('bili', '视频6起跟发B站'));
 
-  return `<div class="lab-grid">
+  return `<div class="lab-view">
+    ${renderLabCumulativeBar(videos)}
+    <div class="lab-grid">
     <aside class="vid-nav">
       ${videos.map(v => {
         const vd = v.diagnosis || {};
@@ -6766,6 +6881,7 @@ function renderLab() {
 
       ${platDetailHtml}
     </section>
+  </div>
   </div>`;
 }
 
