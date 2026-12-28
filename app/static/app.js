@@ -2208,16 +2208,63 @@ function _rollPlatformSchedules(dateStr, baseTime, jitter) {
   }
   return { rolled: out, shifted };
 }
+const PUB_DRAFT_STORE_KEY = 'qc_wb_pub_draft_v1';
+function _loadPubDraftStore() {
+  try { return JSON.parse(localStorage.getItem(PUB_DRAFT_STORE_KEY) || '{}') || {}; } catch { return {}; }
+}
+function _savePubDraftSnapshot(d) {
+  if (!d || !d.epKey) return;
+  try {
+    const all = _loadPubDraftStore();
+    all[d.epKey] = {
+      enabled: Boolean(d.enabled),
+      date: d.date,
+      baseTime: d.baseTime,
+      jitter: d.jitter,
+      platforms: d.platforms,
+      rolled: d.rolled,
+      shifted: d.shifted,
+      sig: d.sig,
+      savedAt: Date.now(),
+    };
+    // 只保留最近 12 期的界面草稿，防膨胀
+    const keys = Object.keys(all);
+    if (keys.length > 12) {
+      keys.sort((a, b) => (all[b]?.savedAt || 0) - (all[a]?.savedAt || 0));
+      keys.slice(12).forEach(k => { delete all[k]; });
+    }
+    localStorage.setItem(PUB_DRAFT_STORE_KEY, JSON.stringify(all));
+  } catch {}
+}
 function ensurePubSchedDraft(ep, forceReroll = false) {
   const epKey = ep ? `${ep.stage}:${ep.folder_name}` : '';
   const cfg = _pubSettingsSnapshot();
   if (!pubSchedDraft || pubSchedDraft.epKey !== epKey) {
-    const date = _defaultPublishDate(cfg.baseTime, ep);
+    const savedMap = _loadPubDraftStore();
+    const saved = epKey ? savedMap[epKey] : null;
+    const todayStr = _fmtDateYMD(new Date());
+    const validSavedDate = saved?.date && /^\d{4}-\d{2}-\d{2}$/.test(saved.date) && saved.date >= todayStr;
+    const date = validSavedDate ? saved.date : _defaultPublishDate(cfg.baseTime, ep);
     const sig = `${date}|${cfg.baseTime}|${cfg.jitter}`;
-    const rolledRes = _rollPlatformSchedules(date, cfg.baseTime, cfg.jitter);
+    let rolled = null;
+    let shifted = { xhs: false, dy: false, wx: false, bili: false };
+    if (!forceReroll && saved && saved.sig === sig && saved.rolled && typeof saved.rolled === 'object') {
+      rolled = { ...saved.rolled };
+      shifted = { ...(saved.shifted || shifted) };
+      // 读回后若抖音因时间推移落入 <2h05m，补一次安全顺延
+      const dyDt = _parseLocalDT(rolled.dy || '');
+      if (!dyDt || dyDt.getTime() < Date.now() + 125 * 60 * 1000) {
+        rolled.dy = _fmtLocalDT(_minDyScheduleDate(cfg.jitter));
+        shifted.dy = true;
+      }
+    } else {
+      const rolledRes = _rollPlatformSchedules(date, cfg.baseTime, cfg.jitter);
+      rolled = rolledRes.rolled;
+      shifted = rolledRes.shifted;
+    }
     pubSchedDraft = {
       epKey,
-      enabled: true,
+      enabled: saved?.enabled !== undefined ? Boolean(saved.enabled) : true,
       date,
       baseTime: cfg.baseTime,
       jitter: cfg.jitter,
@@ -2228,11 +2275,14 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
       xhsAiNote: cfg.xhsAiNote,
       wxHideLocation: cfg.wxHideLocation,
       biliPartition: cfg.biliPartition,
-      platforms: { xhs: true, dy: true, wx: true, bili: true },
-      rolled: rolledRes.rolled,
-      shifted: rolledRes.shifted,
+      platforms: (saved?.platforms && typeof saved.platforms === 'object')
+        ? { xhs: saved.platforms.xhs !== false, dy: saved.platforms.dy !== false, wx: saved.platforms.wx !== false, bili: saved.platforms.bili !== false }
+        : { xhs: true, dy: true, wx: true, bili: true },
+      rolled,
+      shifted,
       sig,
     };
+    _savePubDraftSnapshot(pubSchedDraft);
     return pubSchedDraft;
   }
   const sig = `${pubSchedDraft.date}|${pubSchedDraft.baseTime}|${pubSchedDraft.jitter}`;
@@ -2241,14 +2291,15 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
     pubSchedDraft.rolled = rolledRes.rolled;
     pubSchedDraft.shifted = rolledRes.shifted;
     pubSchedDraft.sig = sig;
+    _savePubDraftSnapshot(pubSchedDraft);
   }
   return pubSchedDraft;
 }
-function persistPubSettingsPatch(patch) {
+function persistPubSettingsPatch(patch, immediate = false) {
   if (!state) return;
   state.settings = { ...(state.settings || {}), ...patch };
   clearTimeout(pubSettingsSaveTimer);
-  pubSettingsSaveTimer = setTimeout(async () => {
+  const run = async () => {
     try {
       const saved = await post('/api/settings', patch);
       if (state && saved && typeof saved === 'object') {
@@ -2257,7 +2308,9 @@ function persistPubSettingsPatch(patch) {
     } catch (err) {
       toast(`保存发布偏好失败：${err.message}`, 3200, 'error');
     }
-  }, 280);
+  };
+  if (immediate) run();
+  else pubSettingsSaveTimer = setTimeout(run, 200);
 }
 function _topicSplitCounts(rawContent) {
   const parsed = splitPubContent(rawContent);
@@ -8383,7 +8436,7 @@ document.addEventListener('click', async e => {
       const curEp = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
       ensurePubSchedDraft(curEp, true);
       _paintPubSchedTiles();
-      persistPubSettingsPatch({ publish_schedule_time: nextTime });
+      persistPubSettingsPatch({ publish_schedule_time: nextTime }, true);
     }
     return;
   }
@@ -9356,6 +9409,7 @@ document.addEventListener('click', async e => {
             platScheds.dy = _fmtLocalDT(shifted);
             d.rolled.dy = platScheds.dy;
             d.shifted = { ...(d.shifted || {}), dy: true };
+            _savePubDraftSnapshot(d);
             _paintPubSchedTiles();
           }
         }
@@ -10144,6 +10198,7 @@ document.addEventListener('change', async e => {
   if (e.target.dataset?.pubPlat && pubSchedDraft) {
     const pk = e.target.dataset.pubPlat;
     pubSchedDraft.platforms[pk] = Boolean(e.target.checked);
+    _savePubDraftSnapshot(pubSchedDraft);
     _paintPubSchedTiles();
     return;
   }
@@ -10155,6 +10210,7 @@ document.addEventListener('change', async e => {
       if (el) el.disabled = dis;
     });
     if (dis) _closePubTimePop();
+    _savePubDraftSnapshot(pubSchedDraft);
     _paintPubSchedTiles();
     return;
   }
@@ -10175,7 +10231,7 @@ document.addEventListener('change', async e => {
     const curEp = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
     ensurePubSchedDraft(curEp, true);
     _paintPubSchedTiles();
-    persistPubSettingsPatch({ publish_schedule_jitter: j });
+    persistPubSettingsPatch({ publish_schedule_jitter: j }, true);
     return;
   }
   if (e.target.id === 'pubDeclSel' && pubSchedDraft) {
