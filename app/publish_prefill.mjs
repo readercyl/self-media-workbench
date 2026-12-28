@@ -111,11 +111,11 @@ function buildWechatShortTitle(rawTitle) {
   const okLen = str => wechatShortTitleWeight(restore(str)) <= 16;
   if (okLen(s)) return restore(s);
 
-  // 仍超 16（加权）：去掉句尾标点与最小语义填充词，继续保留原逗号空格
+  // 仍超 16（加权）：仅剔除不影响通顺度的口语填充词；宁缺毋滥，压不下则留空（完整标题放视频介绍），绝不硬截半截话
   let cur = s.replace(/[？?：:]+$/g, "");
   if (okLen(cur)) return restore(cur);
 
-  const fillers = ["其实", "到底", "真的", "一个", "这个", "那个", "一下", "如果", "只要", "就是", "还是", "而且", "然后", "的", "了", "呢", "吗", "啊", "吧"];
+  const fillers = ["其实", "到底", "真的", "一下", "非常", "特别", "简直", "超级"];
   for (const w of fillers) {
     if (okLen(cur)) break;
     if (cur.includes(w)) {
@@ -129,16 +129,8 @@ function buildWechatShortTitle(rawTitle) {
   const noGap = restore(cur).replace(/\s+/g, "");
   if (wechatShortTitleWeight(noGap) <= 16) return noGap;
 
-  // 兜底按加权 16 截断（尽量不切碎末尾英文词）
-  let out = "";
-  let w = 0;
-  for (const ch of noGap) {
-    const cw = /[\x00-\x7F]/.test(ch) ? 0.5 : 1;
-    if (w + cw > 16) break;
-    out += ch;
-    w += cw;
-  }
-  return out.trim();
+  // 宁可留空把完整标题写进视频介绍，绝不硬截成不通顺的半截话
+  return "";
 }
 
 function resolveWechatTitleAndDesc(rawTitle, rawBody, tagLine) {
@@ -810,7 +802,17 @@ async function prefillDouyin(page) {
   if (COV_43 || COV_169) slotPairs.push(["横封面4:3", COV_43 || COV_169]);
   for (const [labelText, filePath] of slotPairs) {
     try {
-      const slotPos = await page.evaluate((lbl) => {
+      const scrolled = await page.evaluate((lbl) => {
+        for (const el of document.querySelectorAll("*")) {
+          if (el.children.length === 0 && (el.innerText || "").trim() === lbl) {
+            el.scrollIntoView({ block: "center" });
+            return true;
+          }
+        }
+        return false;
+      }, labelText);
+      await page.waitForTimeout(300);
+      const slotPos = scrolled ? await page.evaluate((lbl) => {
         for (const el of document.querySelectorAll("*")) {
           if (el.children.length === 0 && (el.innerText || "").trim() === lbl) {
             const r = el.getBoundingClientRect();
@@ -820,7 +822,7 @@ async function prefillDouyin(page) {
           }
         }
         return null;
-      }, labelText);
+      }, labelText) : null;
       if (!slotPos) {
         warnings.push(`未找到「${labelText}」槽位`);
         continue;
@@ -1199,25 +1201,33 @@ async function prefillWechat(page) {
         if (dtRect) {
           await page.mouse.click(dtRect.x, dtRect.y, { label: "open WeChat datetime picker" });
           await page.waitForTimeout(600);
-          // 先点目标日期（若不在当前日）
+          // 先点目标日期（精准避开上个月末尾的重复日期格，如 11 月 30 号）
           const dayNum = String(Number(sched.date.slice(8, 10)));
-          await page.evaluate((d) => {
+          const dayPt = await page.evaluate((d) => {
+            const hits = [];
             function walk(r) {
               for (const el of r.querySelectorAll("td, .weui-desktop-picker__table td")) {
-                if ((el.innerText || "").trim() === d && !/disabled|out/i.test(String(el.className || "")) && el.getBoundingClientRect().width > 0) {
-                  el.click(); return true;
+                if ((el.innerText || "").trim() === d && !/disabled|out/i.test(String(el.className || ""))) {
+                  const b = el.getBoundingClientRect();
+                  if (b.width > 0 && b.height > 0) hits.push({ x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) });
                 }
               }
-              for (const el of r.querySelectorAll("*")) if (el.shadowRoot && walk(el.shadowRoot)) return true;
-              return false;
+              for (const el of r.querySelectorAll("*")) if (el.shadowRoot) walk(el.shadowRoot);
             }
-            return walk(document);
+            walk(document);
+            if (!hits.length) return null;
+            // 有多个相同日号时：>=15 选较靠下（当前月而非上月尾），<15 选较靠上（当前月而非下月初）
+            hits.sort((a, b) => a.y - b.y);
+            return Number(d) >= 15 ? hits[hits.length - 1] : hits[0];
           }, dayNum);
-          await page.waitForTimeout(300);
+          if (dayPt) {
+            await page.mouse.click(dayPt.x, dayPt.y, { label: `pick WeChat date ${sched.date}` });
+            await page.waitForTimeout(350);
+          }
           const timePos = await page.evaluate(() => {
             function walk(r) {
-              for (const inp of r.querySelectorAll("input")) {
-                if (/^\d{2}:\d{2}/.test(inp.value || "")) {
+              for (const inp of r.querySelectorAll('input[placeholder="请选择时间"], input')) {
+                if (inp.placeholder === "请选择时间" || /^\d{2}:\d{2}$/.test(inp.value || "")) {
                   const b = inp.getBoundingClientRect();
                   if (b.width > 0) return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
                 }
@@ -1520,6 +1530,11 @@ async function prefillBilibili(page) {
   const cov = COV_169 || COV_43 || COV_34;
   if (cov) {
     try {
+      await page.evaluate(() => {
+        const el = document.querySelector(".cover-empty");
+        if (el) el.scrollIntoView({ block: "center" });
+      });
+      await page.waitForTimeout(300);
       await page.click(".cover-empty >> nth=0");
       await page.waitForTimeout(1100);
       await page.setInputFiles('input[type=file][accept*="image"] >> nth=0', [cov]);
@@ -1626,24 +1641,38 @@ async function prefillBilibili(page) {
       });
       await page.waitForTimeout(700);
       if (swOk) {
-        // 选择日期
-        const dateOpened = await page.evaluate(() => {
-          const box = document.querySelector(".time-picker .date-wrp, .time-picker .d-time-picker-date, .time-picker .date-picker-date");
-          if (box) { box.click(); return true; }
-          const ps = [...document.querySelectorAll(".time-picker p, .time-picker span")].filter(e => /^\d{4}-\d{2}-\d{2}$/.test((e.innerText || "").trim()));
-          if (ps.length) { ps[0].click(); return true; }
-          return false;
+        // 选择日期（精确匹配 .date-picker-body-item.date-item 并真实鼠标点击）
+        await page.evaluate(() => {
+          const el = document.querySelector(".d-time-date-picker-wrp");
+          if (el) el.scrollIntoView({ block: "center" });
         });
-        await page.waitForTimeout(500);
-        if (dateOpened) {
+        await page.waitForTimeout(250);
+        const dateBtnPt = await page.evaluate(() => {
+          const box = document.querySelector(".time-picker .date-picker-date, .d-time-date-picker-wrp .date-wrp")
+            || [...document.querySelectorAll(".time-picker p, .time-picker span")].find(e => /^\d{4}-\d{2}-\d{2}$/.test((e.innerText || "").trim()));
+          if (!box) return null;
+          const r = box.getBoundingClientRect();
+          return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+        });
+        if (dateBtnPt) {
+          await page.mouse.click(dateBtnPt.x, dateBtnPt.y, { label: "open Bili date picker" });
+          await page.waitForTimeout(500);
           const dayNum = String(Number(sched.date.slice(8, 10)));
-          await page.evaluate((d) => {
-            const cells = [...document.querySelectorAll(".date-picker-item, td, .date-list div, .picker-item")].filter(e =>
-              e.children.length === 0 && (e.innerText || "").trim() === d && e.getBoundingClientRect().width > 0 && !/disable/i.test(String(e.className || ""))
-            );
-            if (cells.length) cells[0].click();
+          const dayPt = await page.evaluate((d) => {
+            const cells = [...document.querySelectorAll(".date-picker-body-item.date-item, .date-picker-body-item")]
+              .filter(e => (e.innerText || "").trim() === d && !/disable/i.test(String(e.className || "")) && e.getBoundingClientRect().width > 0)
+              .map(e => {
+                const r = e.getBoundingClientRect();
+                return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+              });
+            if (!cells.length) return null;
+            cells.sort((a, b) => a.y - b.y);
+            return Number(d) >= 15 ? cells[cells.length - 1] : cells[0];
           }, dayNum);
-          await page.waitForTimeout(400);
+          if (dayPt) {
+            await page.mouse.click(dayPt.x, dayPt.y, { label: `pick Bili date ${sched.date}` });
+            await page.waitForTimeout(400);
+          }
         }
         // 选择时间（如 18:25）
         const timeOpened = await page.evaluate(() => {
