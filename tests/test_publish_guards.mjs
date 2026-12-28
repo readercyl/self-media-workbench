@@ -175,4 +175,16 @@ test("verify_scheduled card matcher prevents cross-row leak and parses yearless 
   // Parse yearless MM-DD HH:MM across year boundary (Dec 28 -> Jan 02 = next year)
   const dt = parseDateTimeNear("定时发布 01-02 18:30", new Date(2026, 11, 28));
   assert.equal(dt, "2027-01-02 18:30");
+
+  // Prefer timestamp AFTER schedule keyword over earlier submission timestamp
+  const biliCard = matchInCards(
+    ["压根想不到去搜的事，让AI每天主动喂给你 2026-12-28 17:58:51 定时发布 2026-12-30 16:05"],
+    new Date(2026, 11, 28),
+  );
+  assert.equal(biliCard.found, true);
+  assert.equal(biliCard.is_scheduled, true);
+  assert.equal(biliCard.scheduled_at, "2026-12-30 16:05");
+
+  const shortKw = parseDateTimeNear("提交于 2026-12-28 17:58:51 将于 12-30 16:05 发布", new Date(2026, 11, 28));
+  assert.equal(shortKw, "2026-12-30 16:05");
 });

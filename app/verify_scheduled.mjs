@@ -30,16 +30,16 @@ const PLAT_LIST = {
   },
 };
 
-function parseDateTimeNear(text, nowDate = new Date()) {
-  const s = String(text || "").replace(/\s+/g, " ");
+function _extractDateTime(str, nowDate = new Date()) {
+  const s = String(str || "").replace(/\s+/g, " ");
   const p2 = n => String(n).padStart(2, "0");
-  // 1) 带年份格式：YYYY-MM-DD HH:MM / YYYY/MM/DD HH:MM / YYYY年M月D日 HH:MM
-  let m = s.match(/(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}:\d{2})/);
+  // 1) 带年份格式：YYYY-MM-DD HH:MM(:SS) / YYYY/MM/DD HH:MM / YYYY年M月D日 HH:MM
+  let m = s.match(/(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}):(\d{2})(?::\d{2})?/);
   if (m) {
-    return `${m[1]}-${p2(m[2])}-${p2(m[3])} ${p2(m[4].split(":")[0])}:${m[4].split(":")[1]}`;
+    return `${m[1]}-${p2(m[2])}-${p2(m[3])} ${p2(m[4])}:${m[5]}`;
   }
-  // 2) 无年份格式：MM-DD HH:MM / M月D日 HH:MM（按最近合理年份推断，跨年容错 ±60 天）
-  m = s.match(/(?:^|[^\d])(\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}:\d{2})/);
+  // 2) 无年份格式：MM-DD HH:MM(:SS) / M月D日 HH:MM（按最近合理年份推断，跨年容错 ±60 天）
+  m = s.match(/(?:^|[^\d])(\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}):(\d{2})(?::\d{2})?/);
   if (m) {
     const mon = Number(m[1]);
     const day = Number(m[2]);
@@ -49,11 +49,22 @@ function parseDateTimeNear(text, nowDate = new Date()) {
       const diffDays = (cand.getTime() - nowDate.getTime()) / 86400000;
       if (diffDays < -300) yr += 1;
       else if (diffDays > 300) yr -= 1;
-      const [hh, mm] = m[3].split(":");
-      return `${yr}-${p2(mon)}-${p2(day)} ${p2(hh)}:${mm}`;
+      return `${yr}-${p2(mon)}-${p2(day)} ${p2(m[3])}:${m[4]}`;
     }
   }
   return "";
+}
+
+function parseDateTimeNear(text, nowDate = new Date()) {
+  const s = String(text || "").replace(/\s+/g, " ");
+  // 优先取定时关键词（定时发布/定时发表/定时中/将于）后面的时间，避免误抓投稿时间
+  const kwRe = /(?:定时发布|定时发表|定时中|将于)([^0-9]{0,20}\d[\d\s\-/年月日:]{4,24})/g;
+  let km;
+  while ((km = kwRe.exec(s)) !== null) {
+    const dtAfterKw = _extractDateTime(km[1], nowDate);
+    if (dtAfterKw) return dtAfterKw;
+  }
+  return _extractDateTime(s, nowDate);
 }
 
 function matchCardSnippet(cardText, nowDate = new Date()) {
@@ -115,7 +126,7 @@ async function readPageCards(page, plat) {
           const pTxt = (cur.innerText || cur.textContent || "").replace(/\s+/g, " ").trim();
           if (pTxt.length > 420) break;
           card = cur;
-          if (/定时发布|定时发表|定时中|将于|\d{1,2}:\d{2}/.test(pTxt)) break;
+          if (/(?:定时发布|定时发表|定时中|将于)[\s\S]{0,24}\d{1,2}:\d{2}/.test(pTxt)) break;
           cur = cur.parentElement;
         }
         const finalTxt = (card.innerText || card.textContent || "").replace(/\s+/g, " ").trim();
