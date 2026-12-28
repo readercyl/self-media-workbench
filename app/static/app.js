@@ -2596,22 +2596,10 @@ function renderStudio() {
               </div>
               <div class="pub-sched-dt">
                 <input id="pubSchedDate" class="pub-mini-in" type="date" value="${h(pd.date)}" aria-label="发布日期" ${pd.enabled ? '' : 'disabled'}>
-                ${(() => {
-                  const [curH, curM] = String(pd.baseTime || '18:30').split(':');
-                  const hOpts = Array.from({ length: 24 }, (_, i) => {
-                    const s = _pad2(i);
-                    return `<option value="${s}" ${s === curH ? 'selected' : ''}>${s}</option>`;
-                  }).join('');
-                  const mOpts = Array.from({ length: 60 }, (_, i) => {
-                    const s = _pad2(i);
-                    return `<option value="${s}" ${s === curM ? 'selected' : ''}>${s}</option>`;
-                  }).join('');
-                  return `<div id="pubTimeGroup" class="pub-time-group ${pd.enabled ? '' : 'is-disabled'}" aria-label="基准时间">
-                    <select id="pubSchedHour" class="pub-time-sel" aria-label="小时" ${pd.enabled ? '' : 'disabled'}>${hOpts}</select>
-                    <span class="pub-time-sep">:</span>
-                    <select id="pubSchedMin" class="pub-time-sel" aria-label="分钟" ${pd.enabled ? '' : 'disabled'}>${mOpts}</select>
-                  </div>`;
-                })()}
+                <button type="button" id="pubTimeBtn" class="pub-time-trigger" data-action="toggle-pub-time-pop" aria-label="基准时间" ${pd.enabled ? '' : 'disabled'}>
+                  <span id="pubTimeTxt">${h(pd.baseTime)}</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                </button>
               </div>
               <div id="pubPlatGrid" class="pub-plat-grid">
                 ${[['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']].map(([k, lbl]) => _pubPlatTileHtml(k, lbl, pd, pfMap[k])).join('')}
@@ -8012,6 +8000,46 @@ function closeVideoModal() {
   }
 }
 
+function _closePubTimePop() {
+  const pop = $('pubTimePop');
+  if (pop) pop.remove();
+  const btn = $('pubTimeBtn');
+  if (btn) btn.classList.remove('is-open');
+}
+function _openPubTimePop() {
+  if ($('pubTimePop')) return _closePubTimePop();
+  const btn = $('pubTimeBtn');
+  if (!btn || btn.disabled || !pubSchedDraft) return;
+  const [curH, curM] = String(pubSchedDraft.baseTime || '18:30').split(':');
+  const pop = document.createElement('div');
+  pop.id = 'pubTimePop';
+  pop.className = 'pub-time-pop';
+  pop.innerHTML = `
+    <div class="pub-time-col" data-pt-col="h">
+      ${Array.from({ length: 24 }, (_, i) => {
+        const s = _pad2(i);
+        return `<button type="button" class="pub-time-opt ${s === curH ? 'is-active' : ''}" data-pt-h="${s}">${s}</button>`;
+      }).join('')}
+    </div>
+    <div class="pub-time-col" data-pt-col="m">
+      ${Array.from({ length: 60 }, (_, i) => {
+        const s = _pad2(i);
+        return `<button type="button" class="pub-time-opt ${s === curM ? 'is-active' : ''}" data-pt-m="${s}">${s}</button>`;
+      }).join('')}
+    </div>`;
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  const popH = 214;
+  const popW = 140;
+  const left = Math.max(8, Math.min(window.innerWidth - popW - 8, r.right - popW));
+  const openUp = (window.innerHeight - r.bottom < popH + 12) && (r.top > popH + 12);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${openUp ? r.top - popH - 6 : r.bottom + 6}px`;
+  btn.classList.add('is-open');
+  pop.querySelector('[data-pt-col="h"] .is-active')?.scrollIntoView({ block: 'center' });
+  pop.querySelector('[data-pt-col="m"] .is-active')?.scrollIntoView({ block: 'center' });
+}
+
 function _paintPubSyncBadge(status, epKey = '', errMsg = '') {
   pubMetaState = {
     status,
@@ -8319,6 +8347,28 @@ document.addEventListener('click', async e => {
     }
     lb.showModal();
     return;
+  }
+  const ptOpt = e.target.closest('[data-pt-h], [data-pt-m]');
+  if (ptOpt && pubSchedDraft) {
+    const [curH, curM] = String(pubSchedDraft.baseTime || '18:30').split(':');
+    const nextH = ptOpt.dataset.ptH ?? curH;
+    const nextM = ptOpt.dataset.ptM ?? curM;
+    const nextTime = `${nextH}:${nextM}`;
+    if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(nextTime)) {
+      pubSchedDraft.baseTime = nextTime;
+      if ($('pubTimeTxt')) $('pubTimeTxt').textContent = nextTime;
+      const col = ptOpt.closest('.pub-time-col');
+      col?.querySelectorAll('.pub-time-opt').forEach(el => el.classList.toggle('is-active', el === ptOpt));
+      const actEps = activeEpisodes();
+      const curEp = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
+      ensurePubSchedDraft(curEp, true);
+      _paintPubSchedTiles();
+      persistPubSettingsPatch({ publish_schedule_time: nextTime });
+    }
+    return;
+  }
+  if ($('pubTimePop') && !e.target.closest('#pubTimePop') && !e.target.closest('#pubTimeBtn')) {
+    _closePubTimePop();
   }
   const platTile = e.target.closest('[data-plat-tile]');
   if (platTile && !e.target.closest('input') && !e.target.closest('label') && !e.target.closest('button')) {
@@ -9258,6 +9308,9 @@ document.addEventListener('click', async e => {
         showCollectModal(state?.dashboard?.collected_at || '');
         return;
       }
+      case 'toggle-pub-time-pop':
+        _openPubTimePop();
+        return;
       case 'reroll-pub-sched': {
         if (!curEp) return;
         ensurePubSchedDraft(curEp, true);
@@ -10078,12 +10131,11 @@ document.addEventListener('change', async e => {
   if (e.target.id === 'pubSchedOn' && pubSchedDraft) {
     pubSchedDraft.enabled = Boolean(e.target.checked);
     const dis = !pubSchedDraft.enabled;
-    ['pubJitterSel', 'pubRerollBtn', 'pubSchedDate', 'pubSchedHour', 'pubSchedMin'].forEach(id => {
+    ['pubJitterSel', 'pubRerollBtn', 'pubSchedDate', 'pubTimeBtn'].forEach(id => {
       const el = $(id);
       if (el) el.disabled = dis;
     });
-    const tg = $('pubTimeGroup');
-    if (tg) tg.classList.toggle('is-disabled', dis);
+    if (dis) _closePubTimePop();
     _paintPubSchedTiles();
     return;
   }
@@ -10094,20 +10146,6 @@ document.addEventListener('change', async e => {
       const curEp = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
       ensurePubSchedDraft(curEp, true);
       _paintPubSchedTiles();
-    }
-    return;
-  }
-  if ((e.target.id === 'pubSchedHour' || e.target.id === 'pubSchedMin') && pubSchedDraft) {
-    const hh = $('pubSchedHour')?.value || '18';
-    const mm = $('pubSchedMin')?.value || '30';
-    const nextTime = `${hh}:${mm}`;
-    if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(nextTime)) {
-      pubSchedDraft.baseTime = nextTime;
-      const actEps = activeEpisodes();
-      const curEp = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
-      ensurePubSchedDraft(curEp, true);
-      _paintPubSchedTiles();
-      persistPubSettingsPatch({ publish_schedule_time: pubSchedDraft.baseTime });
     }
     return;
   }
@@ -10416,6 +10454,10 @@ setInterval(() => {
 }, 15000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) probeServerHealth({ reloadOnRecover: true });
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('pubTimePop')) _closePubTimePop();
 });
 
 document.addEventListener('focusout', e => {
