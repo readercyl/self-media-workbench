@@ -301,20 +301,20 @@ async function prefillXhs(page) {
   } else if (initInfo.hasReupload && !FORCE_REPLACE) {
     return { status: "draft_exists", account: initInfo.account, warnings, message: "小红书发布页已有其他视频，已跳过防覆盖" };
   } else if (!initInfo.hasReupload) {
-    // 老板规定：小红书先查草稿箱，有同名/同时长草稿直接「编辑」复用核对，不新建重复上传（多条重复时优先选较早那条）
+    // 老板规定：小红书先查草稿箱，有同名/同时长草稿直接「编辑」复用核对，绝不新建重复上传（多条重复时优先选较早那条）
+    // 关键防竞态：上传框有时比右上角「草稿箱(N)」早渲染，先等 .header-draft 稳定出现再判断
     const drawerAlreadyOpen = await page.evaluate(() => Boolean(document.querySelector(".d-drawer")));
     if (!drawerAlreadyOpen) {
-      const draftBoxInfo = await page.evaluate(() => {
+      const draftBoxInfo = await waitUntil(async () => await page.evaluate(() => {
         const btn = document.querySelector(".header-draft") || [...document.querySelectorAll("button,div,span,a")].find(e =>
-          /^草稿箱\([1-9]\d*\)$/.test((e.innerText || "").trim()) && e.getBoundingClientRect().width > 0
+          /草稿箱\(\d+\)/.test((e.innerText || "").trim()) && e.getBoundingClientRect().width > 0
         );
         if (!btn) return null;
         const txt = (btn.innerText || "").trim();
-        if (!/[1-9]/.test(txt)) return null;
         const r = btn.getBoundingClientRect();
-        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), txt };
-      });
-      if (draftBoxInfo) {
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), txt, hasItems: /[1-9]/.test(txt) };
+      }), 3500, 350);
+      if (draftBoxInfo && draftBoxInfo.hasItems) {
         await page.mouse.click(draftBoxInfo.x, draftBoxInfo.y, { label: "open XHS draft box" });
       }
     }
@@ -366,11 +366,12 @@ async function prefillXhs(page) {
         const editedReady = await waitUntil(async () => {
           return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
         }, 15000, 500);
-        if (editedReady) {
-          reusedVideo = true;
-          reusedFromDraftBox = true;
-          await page.waitForTimeout(800);
+        if (!editedReady) {
+          return { status: "draft_exists", account: initInfo.account, warnings, message: `草稿箱已找到同名草稿（${matchEdit.savedAt}），未能打开编辑页，已拦截防重复新建` };
         }
+        reusedVideo = true;
+        reusedFromDraftBox = true;
+        await page.waitForTimeout(800);
       } else {
         await page.keyboard.press("Escape").catch(() => {});
         await page.waitForTimeout(300);
