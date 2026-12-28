@@ -4,7 +4,7 @@ const PROFILE_ID = cfg.profileId || "Profile 1";
 const TITLE = String(cfg.title || "").trim();
 const TARGET_PLATFORMS = Array.isArray(cfg.platforms) && cfg.platforms.length
   ? cfg.platforms
-  : ["xhs", "dy", "wx", "bili"];
+  : ["dy", "wx", "xhs", "bili"];
 
 const normText = s => String(s || "").replace(/[\s,，｜|!！?？：:·•\-—_()（）《》“”"'‘’]+/g, "").toLowerCase();
 const targetNorm = normText(TITLE);

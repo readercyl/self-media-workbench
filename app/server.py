@@ -1573,7 +1573,7 @@ def serve(root, port=0, builder=None, workspace=None):
                         pipeline._check_safety_before_move(ep_folder, data_root=root, force_recent=False)
                     plats = payload.get("platforms")
                     if not isinstance(plats, list) or not plats:
-                        plats = ["xhs", "dy", "wx", "bili"]
+                        plats = ["dy", "wx", "xhs", "bili"]
                     return self.reply({"task_id": manager.submit("publish_prefill", {
                         "stage": st,
                         "folder_name": fname,

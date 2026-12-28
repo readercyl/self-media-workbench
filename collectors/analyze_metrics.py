@@ -865,13 +865,13 @@ def analyze_all(
     }
     prev_collected_at = (prev_analysis or {}).get("collected_at") or ""
     alerts: List[str] = []
-    for pk, label in (("xhs", "小红书"), ("wx", "视频号"), ("dy", "抖音"), ("bili", "B站")):
+    for pk, label in (("dy", "抖音"), ("wx", "视频号"), ("xhs", "小红书"), ("bili", "B站")):
         if account_summary.get(pk, {}).get("status") == "empty_account" and plat_statuses.get(pk) == "ok":
             alerts.append(f"[{label}采集异常] 账号接口未返回粉丝数，已沿用最近有效数据")
     video_reports: List[Dict[str, Any]] = []
 
     # 账号级风控与登录态告警
-    for key, label in (("xhs", "小红书"), ("wx", "视频号"), ("dy", "抖音"), ("bili", "B站")):
+    for key, label in (("dy", "抖音"), ("wx", "视频号"), ("xhs", "小红书"), ("bili", "B站")):
         st = (account_summary.get(key) or {}).get("status")
         err_txt = str((account_summary.get(key) or {}).get("error") or "")[:90]
         if st == "auth_expired":
@@ -1410,7 +1410,7 @@ def build_deep_panel_markdown(analysis: Dict[str, Any]) -> str:
         "<!-- AUTO-DEEP-ANALYTICS:START -->",
         f"## 五、四端深度诊断快照（自动生成 · {analysis['collected_at']} · `{analysis['mode']}` · 近{window_days}天活跃）",
         "",
-        f"> **账号大盘**：小红书 **{xa.get('fans', '-')} 粉**（近7日+{xa.get('rise_fans_7d', '-')}/取关{xa.get('leave_fans_7d', '-')}，主页访客 {xa.get('home_views_7d', '-')} [{xa.get('home_views_summary', '-')}]，活跃铁粉：{', '.join(xa.get('active_fans_top') or ['暂无'])}，30日高峰时段：{', '.join((xa.get('peak_hours_30d') or [])[:3])}）｜视频号 **{wa_fans_str}**（最新通知：{wa.get('latest_notice') or '无'}）｜抖音 **{da_fans_str}**（正片 {da.get('works_count', '-')}）｜B站 **{ba_fans_str}**（有效新稿 {ba.get('works_count', '-')}）。",
+        f"> **账号大盘**：抖音 **{da_fans_str}**（正片 {da.get('works_count', '-')}）｜视频号 **{wa_fans_str}**（最新通知：{wa.get('latest_notice') or '无'}）｜小红书 **{xa.get('fans', '-')} 粉**（近7日+{xa.get('rise_fans_7d', '-')}/取关{xa.get('leave_fans_7d', '-')}，主页访客 {xa.get('home_views_7d', '-')} [{xa.get('home_views_summary', '-')}]，活跃铁粉：{', '.join(xa.get('active_fans_top') or ['暂无'])}，30日高峰时段：{', '.join((xa.get('peak_hours_30d') or [])[:3])}）｜B站 **{ba_fans_str}**（有效新稿 {ba.get('works_count', '-')}）。",
         "",
         "| 作品 | 跨端四象限 | 小红书 Δ留存(2s/5s)与最大跌点 | 小红书单/双列拆分(观看占比·互动率) | 商单人群纯度(25-44岁·一线海外·兴趣) | 视频号留存与广义扩散(转发+小红心) | B站实况(播放·3s跳·完播) |",
         "|---|---|---|---|---|---|---|",
@@ -1574,7 +1574,7 @@ def build_production_directive(analysis: Dict[str, Any]) -> str:
         f"2. **剪辑前 2 秒手术靶点**：小红书最大单秒流失 `{', '.join(xhs_drops) or '积累中'}`；视频号最大流失 `{', '.join(wx_drops) or '积累中'}` → **0–2 秒禁止静止打字干撑**，强制切真实软件界面／成品对比／背后巨字＋第一句钩子（同步满足抖音原创形态门槛）。",
         f"3. **封面与搜索双轨**：{ctr_note}",
         f"4. **涨粉转化补短板**：{weak_line}",
-        f"5. **发布窗口与跨端主裁判**：{pub_line}跨端决策以**流量、留存与涨粉效率**为主（小红书主攻破千粉），视频号吃广义社交扩散（转发+小红心）红利，静态字卡停发抖音、录屏口播保持四端直发（小红书/抖音/视频号/B站）。",
+        f"5. **发布窗口与跨端主裁判**：{pub_line}跨端重要性排序（2026-12-28 拍板）为 **抖音 > 视频号 > 小红书 > B站**；决策以**流量、留存与涨粉效率**为主（抖音优先冲推荐流与完播，视频号吃广义社交扩散红利，小红书同步冲千粉开蒲公英，B站镜像攒粉），静态字卡停发抖音、录屏口播保持四端直发（抖音/视频号/小红书/B站）。",
     ]
     if best_ref:
         lines.append(f"6. **当前已跑赢同类标杆**：{'；'.join(best_ref)}。")

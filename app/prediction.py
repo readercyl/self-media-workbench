@@ -74,8 +74,8 @@ FEATURE_LABELS: Dict[str, str] = {
     "has_cta_or_loop": "收尾/循环性",
 }
 
-PLATFORMS = ("xhs", "dy", "wx", "bili")
-PLATFORM_LABELS = {"xhs": "小红书", "dy": "抖音", "wx": "视频号", "bili": "B站"}
+PLATFORMS = ("dy", "wx", "xhs", "bili")
+PLATFORM_LABELS = {"dy": "抖音", "wx": "视频号", "xhs": "小红书", "bili": "B站"}
 
 # Target specifications per platform: (key, db_col, mode, clip_min, clip_max, label)
 # mode: 'log' uses log1p(y); 'lin' uses raw percentage.

@@ -23,7 +23,7 @@ FEISHU_CHAT_ID = os.environ.get("WORKBENCH_FEISHU_CHAT_ID", "").strip()
 LARK_CLI = paths.find_bin("lark-cli", "WORKBENCH_LARK_CLI")
 PUBLISH_PREFILL_SCRIPT = Path(__file__).resolve().parent / "publish_prefill.mjs"
 VERIFY_SCHEDULED_SCRIPT = Path(__file__).resolve().parent / "verify_scheduled.mjs"
-PUBLISH_PLATFORMS = (("xhs", "小红书"), ("dy", "抖音"), ("wx", "视频号"), ("bili", "B站"))
+PUBLISH_PLATFORMS = (("dy", "抖音"), ("wx", "视频号"), ("xhs", "小红书"), ("bili", "B站"))
 VALID_PUBLISH_PLATFORMS = frozenset(k for k, _ in PUBLISH_PLATFORMS)
 
 STAGE_DIRS = {
@@ -1171,9 +1171,9 @@ def archive_published(
         tpl = "待标注"
         want_auto = True
 
-    plats = [p for p in (platforms or ["xhs", "wx", "dy", "bili"]) if p in ("xhs", "wx", "dy", "bili")]
+    plats = [p for p in (platforms or ["dy", "wx", "xhs", "bili"]) if p in ("dy", "wx", "xhs", "bili")]
     if not plats:
-        plats = ["xhs"]
+        plats = ["dy"]
 
     parsed = _parse_episode_folder(src.name)
     if not parsed:
@@ -1585,7 +1585,7 @@ def verify_scheduled_platforms(
         st_meta.setdefault("approved_at", ts_iso)
         if max_dt:
             st_meta["scheduled_publish_at"] = max_dt.isoformat(timespec="seconds")
-        st_meta["scheduled_platforms"] = [p for p in ("xhs", "dy", "wx", "bili") if p in sched_plats]
+        st_meta["scheduled_platforms"] = [p for p in ("dy", "wx", "xhs", "bili") if p in sched_plats]
         st_meta["auto_archive_enabled"] = True
         st_meta["auto_archive_last_error"] = ""
         _write_status_meta(folder, st_meta)
@@ -1983,7 +1983,7 @@ def mark_scheduled_publish(
     meta["stage"] = "ready"
     meta.setdefault("approved_at", _now_iso_cst())
     meta["scheduled_publish_at"] = iso
-    meta["scheduled_platforms"] = [p for p in platforms if p in VALID_PUBLISH_PLATFORMS] or ["xhs", "dy", "wx", "bili"]
+    meta["scheduled_platforms"] = [p for p in platforms if p in VALID_PUBLISH_PLATFORMS] or ["dy", "wx", "xhs", "bili"]
     meta["auto_archive_enabled"] = True
     meta["auto_archive_last_error"] = ""
     if per_platform:
@@ -2033,13 +2033,13 @@ def auto_archive_due_episodes(data_root: Path) -> List[Dict[str, Any]]:
             meta["stage"] = "ready"
             meta.setdefault("approved_at", _now_iso_cst())
             _write_status_meta(entry, meta)
-        plats = [p for p in (meta.get("scheduled_platforms") or ["xhs", "dy", "wx", "bili"]) if p in VALID_PUBLISH_PLATFORMS]
+        plats = [p for p in (meta.get("scheduled_platforms") or ["dy", "wx", "xhs", "bili"]) if p in VALID_PUBLISH_PLATFORMS]
         try:
             res = archive_published(
                 data_root,
                 folder_name=entry.name,
                 publish_date=sched_dt.strftime("%Y-%m-%d"),
-                platforms=plats or ["xhs", "dy", "wx", "bili"],
+                platforms=plats or ["dy", "wx", "xhs", "bili"],
                 template="auto",
                 force=False,
             )
@@ -2117,7 +2117,7 @@ def finalize_prefill(
         meta["stage"] = "ready"
         meta.setdefault("approved_at", ts_iso)
         meta["scheduled_publish_at"] = max_sched_dt.isoformat(timespec="seconds")
-        meta["scheduled_platforms"] = [p for p in ("xhs", "dy", "wx", "bili") if p in sched_plats]
+        meta["scheduled_platforms"] = [p for p in ("dy", "wx", "xhs", "bili") if p in sched_plats]
         meta["auto_archive_enabled"] = True
         meta["auto_archive_last_error"] = ""
     _write_status_meta(folder, meta)

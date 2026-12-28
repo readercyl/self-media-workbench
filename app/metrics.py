@@ -2737,7 +2737,7 @@ def generate_briefing(
             try:
                 raw = metrics_store.load_json_auto(raw_path)
                 plats = raw.get("platforms") or {}
-                for pk, pn in (("xiaohongshu", "小红书"), ("douyin", "抖音"), ("wechat_channels", "视频号"), ("bilibili", "B站")):
+                for pk, pn in (("douyin", "抖音"), ("wechat_channels", "视频号"), ("xiaohongshu", "小红书"), ("bilibili", "B站")):
                     st = (plats.get(pk) or {}).get("status")
                     if st and st != "ok":
                         auth_issues.append(f"{pn}({st})")
@@ -2853,7 +2853,7 @@ def generate_briefing(
         "严格只依据下方 JSON 中已算好的真实差值生成简报：\n"
         "1. 只汇报有变化的指标和作品，**没有变化的平台/作品/指标一律不写**（不要列「无变化/0增量/未变化红线」）。\n"
         "2. 绝不编造或心算不在 JSON 中的数字；沿用缓存/null 不可当成 0 或下降。\n"
-        "3. 平台名统一中文并按「小红书、抖音、视频号、B站」顺序；若无异常就不要提异常。\n"
+        "3. 平台名统一中文并按「抖音、视频号、小红书、B站」顺序；若无异常就不要提异常。\n"
         "4. 字段要求（务必短！）：title（≤16字，直说核心变化或异常）；summary（≤65字，只写较前日非零总播/总粉变化＋最明显作品）；"
         "highlights（最多3条短句：①有变化的四端与主力作品 ②明显的指标升降或真实异常 ③7天追踪规划一句带过「追踪中X条 / 已停采Y条」）；"
         "action（1句≤40字）；level（异常red/明显回落orange/正向green/平稳blue）。\n\n"

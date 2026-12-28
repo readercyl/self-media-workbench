@@ -10,7 +10,7 @@ const cfg = typeof RUN_CONFIG !== "undefined" ? RUN_CONFIG : {};
 const PROFILE_ID = cfg.profileId || "Profile 1";
 const TARGET_PLATFORMS = Array.isArray(cfg.platforms) && cfg.platforms.length
   ? cfg.platforms
-  : ["xhs", "dy", "wx", "bili"];
+  : ["dy", "wx", "xhs", "bili"];
 const VIDEO_PATH = String(cfg.videoPath || "");
 const VIDEO_DURATION = Number.isFinite(Number(cfg.videoDuration)) ? Number(cfg.videoDuration) : null;
 const COV_34 = String(cfg.cover3x4Path || "");

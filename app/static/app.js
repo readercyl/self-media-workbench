@@ -578,7 +578,7 @@ let hookRate = 1;
 let lastTopicVideoId = 'bmVideo';
 const expandedAnalysisIds = new Set();
 let activeDiagVid = savedUI.activeDiagVid || '';
-let labPlat = ['xhs', 'dy', 'wx', 'bili'].includes(savedUI.labPlat) ? savedUI.labPlat : 'xhs';
+let labPlat = ['dy', 'wx', 'xhs', 'bili'].includes(savedUI.labPlat) ? savedUI.labPlat : 'dy';
 let labBase = ['all', 'tpl', 'active'].includes(savedUI.labBase) ? savedUI.labBase : 'all';
 let lastLatestPubId = savedUI.lastLatestPubId || '';
 let briefDraft = '';
@@ -1060,9 +1060,9 @@ const PLAT_META = {
   yt:  { name: 'YouTube',icon: '/icons/yt.svg',  color: '#ff0033', sub: '暂未开通' }
 };
 
-const OV_PLAT_KEYS = ['xhs', 'dy', 'wx', 'bili', 'x', 'yt'];
+const OV_PLAT_KEYS = ['dy', 'wx', 'xhs', 'bili', 'x', 'yt'];
 const OV_PLATS_STORAGE_KEY = 'qc_ov_plats_v1';
-const DEFAULT_OV_PLATS = { xhs: true, dy: true, wx: true, bili: true, x: false, yt: false };
+const DEFAULT_OV_PLATS = { dy: true, wx: true, xhs: true, bili: true, x: false, yt: false };
 
 function loadOvPlatforms() {
   try {
@@ -1354,7 +1354,7 @@ function addUTCDays(str, days) {
 }
 
 /* 每日净增粉丝（近 30 天各平台堆叠；无数据日期空白；虚线＝发片日；当日未出日净增表时展示截至本次采集的实测增量） */
-const NET_ORDER = [['xhs', '小红书', '#ff2442', '#ff8a9b'], ['dy', '抖音', '#18181b', '#5b5b66'], ['wx', '视频号', '#f28c28', '#fbc27a'], ['bili', 'B站', '#00a1d6', '#7dd3f5']];
+const NET_ORDER = [['dy', '抖音', '#18181b', '#5b5b66'], ['wx', '视频号', '#f28c28', '#fbc27a'], ['xhs', '小红书', '#ff2442', '#ff8a9b'], ['bili', 'B站', '#00a1d6', '#7dd3f5']];
 const FANS_NET_START = '2026-12-12';
 function netFansSVG(rows, videos, todayStr, todayLive) {
   const raw = (rows || []).filter(r => r && r.date && r.date >= FANS_NET_START);
@@ -1554,9 +1554,9 @@ function renderOverview() {
   }
 
   const shareSegs = [
-    { key: 'xhs', name: '小红书', short: '红书', color: '#ff2442', val: heroDiag?.xhs ? xViews : 0 },
     { key: 'dy',  name: '抖音',   short: '抖音', color: '#18181b', val: heroDiag?.dy ? dPlays : 0 },
     { key: 'wx',  name: '视频号', short: '视频', color: '#f59e0b', val: heroDiag?.wx ? wPlays : 0 },
+    { key: 'xhs', name: '小红书', short: '红书', color: '#ff2442', val: heroDiag?.xhs ? xViews : 0 },
     { key: 'bili',name: 'B站',    short: 'B站',  color: '#00a1d6', val: bPlays || 0 },
     { key: 'x',   name: 'X',      short: 'X',    color: '#0f1419', val: xTwPlays || 0 },
     { key: 'yt',  name: 'YouTube',short: 'YT',   color: '#ff0033', val: ytPlays || 0 }
@@ -1582,9 +1582,9 @@ function renderOverview() {
   const platErrText = st => (st?.status === 'auth_expired' ? '登录过期' : '采集失败');
 
   const heroPlatRows = [
-    { key: 'xhs', name: '小红书', val: heroDiag?.xhs ? fmtNum(xViews) : null, stale: Boolean(heroDiag?.xhs?.stale), staleFrom: heroDiag?.xhs?.stale_from },
     { key: 'dy',  name: '抖音',   val: heroDiag?.dy ? fmtNum(dPlays) : null,  stale: Boolean(heroDiag?.dy?.stale),  staleFrom: heroDiag?.dy?.stale_from },
     { key: 'wx',  name: '视频号', val: heroDiag?.wx ? fmtNum(wPlays) : null,  stale: Boolean(heroDiag?.wx?.stale),  staleFrom: heroDiag?.wx?.stale_from },
+    { key: 'xhs', name: '小红书', val: heroDiag?.xhs ? fmtNum(xViews) : null, stale: Boolean(heroDiag?.xhs?.stale), staleFrom: heroDiag?.xhs?.stale_from },
     { key: 'bili',name: 'B站',    val: bPlays != null ? fmtNum(bPlays) : null, stale: Boolean(heroDiag?.bili?.stale), staleFrom: heroDiag?.bili?.stale_from, unpubVal: '待发' },
     { key: 'x',   name: 'X',      val: xTwPlays != null ? fmtNum(xTwPlays) : null, unpubVal: '待开', unpubTip: '暂未开通运营' },
     { key: 'yt',  name: 'YouTube',val: ytPlays != null ? fmtNum(ytPlays) : null,  unpubVal: '待开', unpubTip: '暂未开通运营' },
@@ -1654,7 +1654,7 @@ function renderOverview() {
   const collectedShort = dash.collected_at ? dash.collected_at.slice(5, 16) : '';
   const fgrowth = state.fan_growth || {};
   const byPlat = fgrowth.by_platform || {};
-  const todayBreak = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']]
+  const todayBreak = [['dy', '抖音'], ['wx', '视频号'], ['xhs', '小红书'], ['bili', 'B站']]
     .map(([k, n]) => `${n} ${fmtSigned(byPlat[k] ?? 0)}`).join(' / ');
   const growthPill = (label, val, tip) => {
     const cls = val > 0 ? 'is-up' : (val < 0 ? 'is-down' : 'is-flat');
@@ -1664,9 +1664,9 @@ function renderOverview() {
     ? `B站从 0 起算（号内实际 ${fmtNum(ps.bili.raw_fans)} 粉，已扣历史基数 ${ps.bili.fans_offset}；超过 1000 粉后恢复按总数计）`
     : 'B站粉丝';
   const fanSegs = [
-    { key: 'xhs',  name: '小红书', color: 'var(--xhs)',  val: Number(ps.xhs?.fans || 0),  tip: '小红书当前粉丝' },
     { key: 'dy',   name: '抖音',   color: 'var(--dy)',   val: Number(ps.dy?.fans || 0),   tip: '抖音当前粉丝' },
     { key: 'wx',   name: '视频号', color: 'var(--wx)',   val: Number(ps.wx?.fans || 0),   tip: '视频号当前粉丝' },
+    { key: 'xhs',  name: '小红书', color: 'var(--xhs)',  val: Number(ps.xhs?.fans || 0),  tip: '小红书当前粉丝' },
     { key: 'bili', name: 'B站',    color: 'var(--bili)', val: Number(ps.bili?.fans || 0), tip: biliFanTip }
   ];
   const fanTotal = fanSegs.reduce((a, s) => a + s.val, 0) || Number(fg.total_fans || 0);
@@ -1677,7 +1677,7 @@ function renderOverview() {
         return `<span class="fan-seg" style="width:${p.toFixed(2)}%;background:${s.color}"><em>${pctTxt}</em></span>`;
       }).join('')
     : '<span class="fan-seg is-empty" style="width:100%;background:#e5e7eb"></span>';
-  const issuePlats = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']].filter(([k]) => ph[k]?.status && ph[k].status !== 'ok');
+  const issuePlats = [['dy', '抖音'], ['wx', '视频号'], ['xhs', '小红书'], ['bili', 'B站']].filter(([k]) => ph[k]?.status && ph[k].status !== 'ok');
   const fanTagsHtml = fanSegs.map(s => {
     const p = fanTotal > 0 ? (s.val / fanTotal) * 100 : 0;
     const st = ph[s.key] || {};
@@ -1713,9 +1713,9 @@ function renderOverview() {
       <div class="chart-legend">
         <span class="g-title">每日净增 <em>近 30 天</em></span>
         <div class="legend-dots">
-          <span><i style="background:var(--xhs)"></i>小红书</span>
           <span><i style="background:var(--dy)"></i>抖音</span>
           <span><i style="background:var(--wx)"></i>视频号</span>
+          <span><i style="background:var(--xhs)"></i>小红书</span>
           <span><i style="background:var(--bili, #00a1d6)"></i>B站</span>
         </div>
       </div>
@@ -2223,7 +2223,7 @@ function _rollPlatformSchedules(dateStr, baseTime, jitter) {
   const defaults = { xhs: 2, dy: -1, wx: -1, bili: -5 };
   const dyMinMs = Date.now() + 125 * 60 * 1000;
   const used = new Set();
-  for (const pk of ['xhs', 'dy', 'wx', 'bili']) {
+  for (const pk of ['dy', 'wx', 'xhs', 'bili']) {
     let dt = null;
     if (j > 0) {
       for (let attempt = 0; attempt < 10; attempt++) {
@@ -2342,7 +2342,7 @@ function ensurePubSchedDraft(ep, forceReroll = false) {
   if (forceReroll || pubSchedDraft.sig !== sig) {
     const rolledRes = _rollPlatformSchedules(pubSchedDraft.date, pubSchedDraft.baseTime, pubSchedDraft.jitter);
     const pf = ep?.prefill_platforms || {};
-    for (const pk of ['xhs', 'dy', 'wx', 'bili']) {
+    for (const pk of ['dy', 'wx', 'xhs', 'bili']) {
       if (pf[pk]?.status === 'scheduled' && pf[pk]?.scheduled_at) {
         rolledRes.rolled[pk] = String(pf[pk].scheduled_at).replace('T', ' ').slice(0, 16);
         rolledRes.shifted[pk] = false;
@@ -2389,7 +2389,7 @@ function _paintPubSchedTiles() {
   const actEps = activeEpisodes();
   const ep = actEps.find(x => `${x.stage}:${x.folder_name}` === pubSchedDraft.epKey) || actEps[0];
   const pf = ep?.prefill_platforms || {};
-  const meta = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']];
+  const meta = [['dy', '抖音'], ['wx', '视频号'], ['xhs', '小红书'], ['bili', 'B站']];
   grid.innerHTML = meta.map(([k, lbl]) => _pubPlatTileHtml(k, lbl, pubSchedDraft, pf[k])).join('');
   const pushWrap = $('pushWrap');
   if (pushWrap && ep) pushWrap.innerHTML = pushWrapHtml(ep);
@@ -2447,7 +2447,7 @@ function pushWrapHtml(ep) {
   }
   const d = ensurePubSchedDraft(ep);
   const pf = ep.prefill_platforms || {};
-  const selPlats = ['xhs', 'dy', 'wx', 'bili'].filter(k => d.platforms[k]);
+  const selPlats = ['dy', 'wx', 'xhs', 'bili'].filter(k => d.platforms[k]);
   const pendingPlats = selPlats.filter(k => pf[k]?.status !== 'scheduled');
   const schedDoneCnt = selPlats.length - pendingPlats.length;
   const hasPrev = Boolean(ep.scheduled_publish_at || ep.prefill_at);
@@ -2472,7 +2472,7 @@ function pushWrapHtml(ep) {
 
 function prefillStatusRowHtml(ep) {
   const pf = ep.prefill_platforms || {};
-  const keys = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']];
+  const keys = [['dy', '抖音'], ['wx', '视频号'], ['xhs', '小红书'], ['bili', 'B站']];
   const hasAny = keys.some(([k]) => pf[k]);
   if (!hasAny) return '';
   return `<div class="pf-status-row">${keys.map(([k, lbl]) => {
@@ -2759,7 +2759,7 @@ function renderStudio() {
                 </button>
               </div>
               <div id="pubPlatGrid" class="pub-plat-grid">
-                ${[['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']].map(([k, lbl]) => _pubPlatTileHtml(k, lbl, pd, pfMap[k])).join('')}
+                ${[['dy', '抖音'], ['wx', '视频号'], ['xhs', '小红书'], ['bili', 'B站']].map(([k, lbl]) => _pubPlatTileHtml(k, lbl, pd, pfMap[k])).join('')}
               </div>
               <div class="pub-mode-seg" role="group" aria-label="提交方式">
                 <button type="button" class="pub-mode-btn is-preview ${!pd.autoSubmit ? 'is-active' : ''}" data-action="set-pub-submit-mode" data-auto-submit="0" ${pd.enabled ? '' : 'disabled'}>停在发布前（不点发布）</button>
@@ -2795,7 +2795,7 @@ function renderStudio() {
               <div class="pub-channel">
                 <span class="pub-channel-left"><b id="pubSyncPlan">${h(ep.plan_file || '发布文案.md')}</b><button type="button" id="pubSyncState" class="sync-badge ${syncCls}" data-action="save-pub-meta" title="${h(pubMetaState.error || '改动已自动同步，点击可立即强刷')}">${syncTxt}</button></span>
                 ${(() => {
-                  const pfEntries = ['xhs', 'dy', 'wx', 'bili'].map(k => pfMap[k]).filter(Boolean);
+                  const pfEntries = ['dy', 'wx', 'xhs', 'bili'].map(k => pfMap[k]).filter(Boolean);
                   const sCnt = pfEntries.filter(r => r.status === 'scheduled').length;
                   const oCnt = pfEntries.filter(r => r.status === 'ok').length;
                   const eCnt = pfEntries.filter(r => r.status === 'error' || r.status === 'login_required').length;
@@ -5350,7 +5350,7 @@ function renderEpisodeCompare(subNav, ctxs) {
 
     const vidHasData = Boolean(vidStat && (vidStat.xhs || vidStat.dy || vidStat.wx || vidStat.bili));
     const myStatsHtml = vidHasData
-      ? `<div class="cmp-meta"><span>红 ${compact(vidStat.xhs?.views)} · 抖 ${vidStat.dy ? compact(vidStat.dy.plays) : '—'} · 视 ${vidStat.wx ? compact(vidStat.wx.plays) : '—'}${vidStat.bili ? ` · B ${compact(vidStat.bili.plays)}` : ''}</span></div>`
+      ? `<div class="cmp-meta"><span>抖 ${vidStat.dy ? compact(vidStat.dy.plays) : '—'} · 视 ${vidStat.wx ? compact(vidStat.wx.plays) : '—'} · 红 ${compact(vidStat.xhs?.views)}${vidStat.bili ? ` · B ${compact(vidStat.bili.plays)}` : ''}</span></div>`
       : (ep.stage === 'published'
           ? `<div class="cmp-meta"><span>${h(ep.publish_date || ep.date_str || '近期')} · 待采集</span></div>`
           : (ep.scheduled_publish_at
@@ -6244,9 +6244,9 @@ function renderLabBenchmarkTable(cur, bmScope) {
   const xr = cur.xhs || {}, dr = cur.dy || {}, wr = cur.wx || {}, br = cur.bili || {};
   const xFull = xr.extra?.full_view_rate_pct ?? xr.finish_rate_pct ?? null;
   const plats = [
-    { id: 'xhs', name: '小红书', cls: 'is-p-xhs' },
     { id: 'dy', name: '抖音', cls: 'is-p-dy' },
     { id: 'wx', name: '视频号', cls: 'is-p-wx' },
+    { id: 'xhs', name: '小红书', cls: 'is-p-xhs' },
     { id: 'bili', name: 'B站', cls: 'is-p-bili' },
   ];
 
@@ -6689,7 +6689,7 @@ function renderLabCumulativeBar(videos) {
     }
   }
 
-  const ordered = [plats.xhs, plats.dy, plats.wx, plats.bili];
+  const ordered = [plats.dy, plats.wx, plats.xhs, plats.bili];
   const totPlays = ordered.reduce((s, p) => s + p.plays, 0);
   const totLikes = ordered.reduce((s, p) => s + p.likes, 0);
   const totFavs = plats.xhs.favs + plats.dy.favs + plats.bili.favs;
@@ -6789,9 +6789,9 @@ function renderLab() {
   const curHasData = Boolean(cur.xhs || cur.dy || cur.wx || cur.bili);
 
   const platTabHtml = [
-    { id: 'xhs', label: '小红书', cnt: xr.views },
     { id: 'dy', label: '抖音', cnt: dr.plays },
     { id: 'wx', label: '视频号', cnt: wr.plays },
+    { id: 'xhs', label: '小红书', cnt: xr.views },
     { id: 'bili', label: 'B站', cnt: br.plays },
   ].map(p => `<button type="button" class="${labPlat === p.id ? 'active' : ''}" data-lab-plat="${p.id}">
     ${platLogo(p.id, 'plat-logo-sm')}<span>${p.label}</span><span class="lab-plat-cnt">${p.cnt != null ? compact(p.cnt) : (isPub(p.id) ? '待采' : '未发')}</span>
@@ -6816,7 +6816,7 @@ function renderLab() {
           <div style="flex:1;min-width:0">
             <div style="display:flex;align-items:center;gap:5px"><b class="vn-id">${h(v.id)}</b><span class="tag tag-xs ${vCls}">${h(vTag)}</span>${v.stat_frozen ? '<span class="tag tag-xs">冻结</span>' : ''}</div>
             <div class="vn-title">${h(v.title)}</div>
-            <div class="vn-sub">${vHasData ? `红 ${compact(v.xhs?.views)} · 抖 ${v.dy ? compact(v.dy.plays) : '—'} · 视 ${compact(v.wx?.plays)} · B ${v.bili ? compact(v.bili.plays) : '—'}` : `${h(shortDate(v.publish_date) || '近期')} · 待采集`}</div>
+            <div class="vn-sub">${vHasData ? `抖 ${v.dy ? compact(v.dy.plays) : '—'} · 视 ${compact(v.wx?.plays)} · 红 ${compact(v.xhs?.views)} · B ${v.bili ? compact(v.bili.plays) : '—'}` : `${h(shortDate(v.publish_date) || '近期')} · 待采集`}</div>
           </div>
         </button>`;
       }).join('')}
@@ -7002,7 +7002,7 @@ function showConfirm({ title = '请确认', message = '', confirmText = '确定'
 }
 
 function showCollectModal(collectedAt = '') {
-  const keys = ['xhs', 'dy', 'wx', 'bili'];
+  const keys = ['dy', 'wx', 'xhs', 'bili'];
   const selected = new Set(keys);
   const ph = state?.dashboard?.platform_health || {};
   const statusTag = (k) => {
@@ -7191,7 +7191,7 @@ function showScheduleModal() {
       <div><span>下次预计</span><b>${enabled && sched.next_run?.label ? h(sched.next_run.label) : '已关闭'}</b></div>
       <div><span>最近一次</span><b>${h(lastRun)}</b></div>
       ${sched.last_status === 'failed' && sched.last_error ? `<div class="sched-err">${h(sched.last_error)}</div>` : ''}
-      <p>小红书、抖音与视频号数据每日 10:00 齐备，B站深度诊断 12:00 出全；建议 <b>10:10</b> 与 <b>22:10</b> 间隔 12 小时采集。Mac 保持不睡眠且亮屏解锁时，视频号掉登录亦可自动点击续登。</p>
+      <p>抖音、视频号与小红书数据每日 10:00 齐备，B站深度诊断 12:00 出全；建议 <b>10:10</b> 与 <b>22:10</b> 间隔 12 小时采集。Mac 保持不睡眠且亮屏解锁时，视频号掉登录亦可自动点击续登。</p>
     </div>
     <div class="modal-foot">
       <button class="btn" data-action="close-modal">取消</button>
@@ -8337,7 +8337,7 @@ function _openPubErrPop(ep) {
   const btn = $('pubErrPopBtn');
   if (!btn || !ep) return;
   const pfMap = ep.prefill_platforms || {};
-  const issues = [['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']]
+  const issues = [['dy', '抖音'], ['wx', '视频号'], ['xhs', '小红书'], ['bili', 'B站']]
     .map(([k, lbl]) => ({ k, lbl, r: pfMap[k] }))
     .filter(({ r }) => r && (r.status === 'error' || r.status === 'login_required' || r.status === 'warning' || r.status === 'draft_exists'));
   if (!issues.length) return;
@@ -9691,8 +9691,8 @@ document.addEventListener('click', async e => {
         const onlyPlat = btn.dataset.plat || '';
         const targets = onlyPlat
           ? [onlyPlat]
-          : ['xhs', 'dy', 'wx', 'bili'].filter(k => pfMap[k]?.status !== 'scheduled');
-        const list = targets.length ? targets : ['xhs', 'dy', 'wx', 'bili'];
+          : ['dy', 'wx', 'xhs', 'bili'].filter(k => pfMap[k]?.status !== 'scheduled');
+        const list = targets.length ? targets : ['dy', 'wx', 'xhs', 'bili'];
         btn.disabled = true;
         const oldTxt = btn.textContent;
         btn.textContent = '复核中…';
@@ -9755,7 +9755,7 @@ document.addEventListener('click', async e => {
         if (!curEp) return;
         if (pushUI?.status === 'running') return toast('正在预填中，请稍候…');
         const d = ensurePubSchedDraft(curEp);
-        const selPlats = ['xhs', 'dy', 'wx', 'bili'].filter(k => d.platforms[k]);
+        const selPlats = ['dy', 'wx', 'xhs', 'bili'].filter(k => d.platforms[k]);
         if (!selPlats.length) return toast('请至少勾选 1 个平台', 3200, 'error');
         const pf = curEp.prefill_platforms || {};
         const pendingPlats = selPlats.filter(k => pf[k]?.status !== 'scheduled');
@@ -9809,7 +9809,7 @@ document.addEventListener('click', async e => {
         if (!curEp) return;
         if (pushUI?.status === 'running') return toast('正在预填中，请稍候…');
         const plat = btn.dataset.plat;
-        const pMap = { xhs: '小红书', dy: '抖音', wx: '视频号', bili: 'B站' };
+        const pMap = { dy: '抖音', wx: '视频号', xhs: '小红书', bili: 'B站' };
         if (!pMap[plat]) return;
         const rec = curEp.prefill_platforms?.[plat] || {};
         const d = ensurePubSchedDraft(curEp);
@@ -10819,7 +10819,7 @@ function handleWorkbenchTabShortcut(e) {
     }
     if (tab === 'lab') {
       if (!(state?.dashboard?.videos || []).length) return false;
-      const list = ['xhs', 'dy', 'wx', 'bili'];
+      const list = ['dy', 'wx', 'xhs', 'bili'];
       const cur = list.includes(labPlat) ? labPlat : list[0];
       const next = list[(list.indexOf(cur) + delta + list.length) % list.length];
       if (next !== labPlat) { labPlat = next; saveUIState(); render(); }
