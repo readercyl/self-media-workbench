@@ -8,7 +8,8 @@ const TARGET_PLATFORMS = Array.isArray(cfg.platforms) && cfg.platforms.length
 
 const normText = s => String(s || "").replace(/[\s,，｜|!！?？：:·•\-—_()（）《》“”"'‘’]+/g, "").toLowerCase();
 const targetNorm = normText(TITLE);
-const targetPrefix = targetNorm.slice(0, 8);
+// 仅在标题足够长时才允许高置信前缀匹配（>=12 字），避免 8 字短前缀撞车
+const targetPrefix = targetNorm.length >= 12 ? targetNorm.slice(0, 12) : "";
 
 const PLAT_LIST = {
   xhs: {
@@ -29,138 +30,188 @@ const PLAT_LIST = {
   },
 };
 
-function parseDateTimeNear(text) {
+function parseDateTimeNear(text, nowDate = new Date()) {
   const s = String(text || "").replace(/\s+/g, " ");
+  const p2 = n => String(n).padStart(2, "0");
+  // 1) 带年份格式：YYYY-MM-DD HH:MM / YYYY/MM/DD HH:MM / YYYY年M月D日 HH:MM
   let m = s.match(/(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}:\d{2})/);
   if (m) {
-    const p2 = n => String(n).padStart(2, "0");
-    return `${m[1]}-${p2(m[2])}-${p2(m[3])} ${m[4]}`;
+    return `${m[1]}-${p2(m[2])}-${p2(m[3])} ${p2(m[4].split(":")[0])}:${m[4].split(":")[1]}`;
+  }
+  // 2) 无年份格式：MM-DD HH:MM / M月D日 HH:MM（按最近合理年份推断，跨年容错 ±60 天）
+  m = s.match(/(?:^|[^\d])(\d{1,2})[-/月](\d{1,2})日?\s+(\d{1,2}:\d{2})/);
+  if (m) {
+    const mon = Number(m[1]);
+    const day = Number(m[2]);
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+      let yr = nowDate.getFullYear();
+      const cand = new Date(yr, mon - 1, day);
+      const diffDays = (cand.getTime() - nowDate.getTime()) / 86400000;
+      if (diffDays < -300) yr += 1;
+      else if (diffDays > 300) yr -= 1;
+      const [hh, mm] = m[3].split(":");
+      return `${yr}-${p2(mon)}-${p2(day)} ${p2(hh)}:${mm}`;
+    }
   }
   return "";
 }
 
-function matchInText(rawText) {
-  const clean = String(rawText || "").replace(/\s+/g, " ").trim();
+function matchCardSnippet(cardText, nowDate = new Date()) {
+  const clean = String(cardText || "").replace(/\s+/g, " ").trim();
   if (!clean || !targetNorm) return { found: false };
-  // 按标题附近片段提取定时状态和时间
-  const normAll = normText(clean);
-  const hitFull = normAll.includes(targetNorm);
-  const hitPrefix = !hitFull && targetPrefix.length >= 8 && normAll.includes(targetPrefix);
+  const normCard = normText(clean);
+  const hitFull = normCard.includes(targetNorm);
+  const hitPrefix = !hitFull && targetPrefix.length >= 12 && normCard.includes(targetPrefix);
   if (!hitFull && !hitPrefix) return { found: false };
-
-  // 在原始文本里定位标题片段（允许少量标点/空格差异）
-  const probe = TITLE.replace(/\s+/g, "").slice(0, 6);
-  const rawCompact = clean;
-  let idx = rawCompact.indexOf(probe);
-  if (idx < 0) idx = rawCompact.indexOf(TITLE.slice(0, 4));
-  const slice = idx >= 0 ? rawCompact.slice(Math.max(0, idx - 20), idx + 160) : rawCompact.slice(0, 200);
-  const dt = parseDateTimeNear(slice);
-  const isScheduled = /定时发布|定时发表|定时中|将于/.test(slice);
+  const dt = parseDateTimeNear(clean, nowDate);
+  const isScheduled = /定时发布|定时发表|定时中|将于/.test(clean);
   return {
     found: true,
     scheduled_at: dt,
     is_scheduled: isScheduled,
-    snippet: slice.slice(0, 120),
+    exact: hitFull,
+    snippet: clean.slice(0, 140),
   };
 }
 
-async function readPageText(page, plat) {
-  if (plat === "wx") {
-    return await page.evaluate(() => {
-      const parts = [];
-      function walk(r) {
-        if (!r) return;
-        for (const el of r.querySelectorAll("*")) {
-          if (el.children.length === 0) {
-            const t = (el.textContent || "").trim();
-            if (t) parts.push(t);
-          }
-          if (el.shadowRoot) walk(el.shadowRoot);
+function matchInCards(cards, nowDate = new Date()) {
+  if (!Array.isArray(cards) || !cards.length || !targetNorm) return { found: false };
+  let best = null;
+  for (const card of cards) {
+    const res = matchCardSnippet(card, nowDate);
+    if (!res.found) continue;
+    if (!best) { best = res; continue; }
+    // 优先级：精确命中 > 明确带定时状态 > 带时间
+    const score = r => (r.exact ? 4 : 0) + (r.is_scheduled ? 2 : 0) + (r.scheduled_at ? 1 : 0);
+    if (score(res) > score(best)) best = res;
+  }
+  return best || { found: false };
+}
+
+async function readPageCards(page, plat) {
+  return await page.evaluate(({ tNorm, tPref, isWx }) => {
+    const norm = s => String(s || "").replace(/[\s,，｜|!！?？：:·•\-—_()（）《》“”"'‘’]+/g, "").toLowerCase();
+    const out = [];
+    const seen = new Set();
+    const roots = [document];
+    const collectRoots = (r) => {
+      for (const el of r.querySelectorAll("*")) {
+        if (el.shadowRoot) { roots.push(el.shadowRoot); collectRoots(el.shadowRoot); }
+      }
+    };
+    if (isWx) collectRoots(document);
+
+    for (const root of roots) {
+      for (const el of root.querySelectorAll("div, li, tr, article, section")) {
+        const txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt || txt.length > 420 || txt.length < Math.min(4, tNorm.length)) continue;
+        const n = norm(txt);
+        const hit = n.includes(tNorm) || (tPref.length >= 12 && n.includes(tPref));
+        if (!hit) continue;
+        // 向上找到包含本条作品状态/时间的最小卡片祖先（限制长度 <= 420 防止串到整张列表）
+        let card = el;
+        let cur = el.parentElement;
+        for (let up = 0; up < 5 && cur; up++) {
+          const pTxt = (cur.innerText || cur.textContent || "").replace(/\s+/g, " ").trim();
+          if (pTxt.length > 420) break;
+          card = cur;
+          if (/定时发布|定时发表|定时中|将于|\d{1,2}:\d{2}/.test(pTxt)) break;
+          cur = cur.parentElement;
+        }
+        const finalTxt = (card.innerText || card.textContent || "").replace(/\s+/g, " ").trim();
+        if (finalTxt && !seen.has(finalTxt)) {
+          seen.add(finalTxt);
+          out.push(finalTxt);
         }
       }
-      walk(document);
-      return parts.join(" ");
-    });
-  }
-  return await page.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").trim());
+    }
+    const bodyTxt = isWx
+      ? roots.map(r => (r.body?.innerText || r.textContent || "")).join(" ").replace(/\s+/g, " ").trim()
+      : (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+    return { cards: out, head: bodyTxt.slice(0, 500), bodyLen: bodyTxt.length };
+  }, { tNorm: targetNorm, tPref: targetPrefix, isWx: plat === "wx" });
 }
 
 const results = [];
 let task = null;
-try {
-  task = await createTaskSpace("ai-media-verify-scheduled", { profileId: PROFILE_ID });
-  const page = task.page("p1");
-  for (const pk of TARGET_PLATFORMS) {
-    const meta = PLAT_LIST[pk];
-    if (!meta) continue;
-    try {
-      await page.goto(meta.url, { timeout: 25000, waitUntil: "domcontentloaded" }).catch(() => {});
-      let txt = "";
-      for (let i = 0; i < 10; i++) {
-        await page.waitForTimeout(1000);
-        txt = await readPageText(page, pk).catch(() => "");
-        if (/扫码登录|短信登录|请先登录|微信扫一扫/.test(txt.slice(0, 500))) {
-          break;
+if (typeof listTaskSpaces === "function" || typeof createTaskSpace === "function") {
+  try {
+    task = await createTaskSpace("ai-media-verify-scheduled", { profileId: PROFILE_ID });
+    const page = task.page("p1");
+    for (const pk of TARGET_PLATFORMS) {
+      const meta = PLAT_LIST[pk];
+      if (!meta) continue;
+      try {
+        await page.goto(meta.url, { timeout: 25000, waitUntil: "domcontentloaded" }).catch(() => {});
+        let snap = { cards: [], head: "", bodyLen: 0 };
+        for (let i = 0; i < 10; i++) {
+          await page.waitForTimeout(1000);
+          if (i === 2) {
+            await page.evaluate(() => window.scrollBy(0, 320)).catch(() => {});
+          }
+          snap = await readPageCards(page, pk).catch(() => ({ cards: [], head: "", bodyLen: 0 }));
+          if (/扫码登录|短信登录|请先登录|微信扫一扫/.test(snap.head)) {
+            break;
+          }
+          if (snap.cards.length > 0 || (snap.bodyLen > 260 && i >= 4)) {
+            break;
+          }
         }
-        if (txt.length > 260 && (normText(txt).includes(targetPrefix) || i >= 4)) {
-          break;
+        if (/扫码登录|短信登录|请先登录|微信扫一扫/.test(snap.head)) {
+          results.push({ platform: pk, label: meta.label, found: false, status: "login_required", scheduled_at: "", message: `${meta.label}登录已过期，请先扫码登录` });
+          continue;
         }
-      }
-      if (/扫码登录|短信登录|请先登录|微信扫一扫/.test(txt.slice(0, 500))) {
-        results.push({ platform: pk, label: meta.label, found: false, status: "login_required", scheduled_at: "", message: `${meta.label}登录已过期，请先扫码登录` });
-        continue;
-      }
-      const m = matchInText(txt);
-      if (m.found && m.is_scheduled && m.scheduled_at) {
-        results.push({
-          platform: pk,
-          label: meta.label,
-          found: true,
-          status: "scheduled",
-          scheduled_at: m.scheduled_at,
-          message: `已从后台作品列表核实定时发布（${m.scheduled_at}）`,
-        });
-      } else if (m.found && m.scheduled_at) {
-        results.push({
-          platform: pk,
-          label: meta.label,
-          found: true,
-          status: "warning",
-          scheduled_at: m.scheduled_at,
-          message: `后台列表已找到该作品（${m.scheduled_at}，未见定时字样，请核对是否已发布或审核中）`,
-        });
-      } else if (m.found) {
-        results.push({
-          platform: pk,
-          label: meta.label,
-          found: true,
-          status: "warning",
-          scheduled_at: "",
-          message: `后台已找到该作品，但未识别到明确时间，请打开列表核对`,
-        });
-      } else {
+        const m = matchInCards(snap.cards);
+        if (m.found && m.is_scheduled && m.scheduled_at) {
+          results.push({
+            platform: pk,
+            label: meta.label,
+            found: true,
+            status: "scheduled",
+            scheduled_at: m.scheduled_at,
+            message: `已从后台作品列表核实定时发布（${m.scheduled_at}）`,
+          });
+        } else if (m.found && m.scheduled_at) {
+          results.push({
+            platform: pk,
+            label: meta.label,
+            found: true,
+            status: "warning",
+            scheduled_at: m.scheduled_at,
+            message: `后台列表已找到该作品（${m.scheduled_at}，未见定时字样，请核对是否已发布或审核中）`,
+          });
+        } else if (m.found) {
+          results.push({
+            platform: pk,
+            label: meta.label,
+            found: true,
+            status: "warning",
+            scheduled_at: "",
+            message: `后台已找到该作品，但未识别到明确时间，请打开列表核对`,
+          });
+        } else {
+          results.push({
+            platform: pk,
+            label: meta.label,
+            found: false,
+            status: "not_found",
+            scheduled_at: "",
+            message: `${meta.label}后台列表暂未查到该作品，可继续预填或重试`,
+          });
+        }
+      } catch (e) {
         results.push({
           platform: pk,
           label: meta.label,
           found: false,
-          status: "not_found",
+          status: "error",
           scheduled_at: "",
-          message: `${meta.label}后台列表暂未查到该作品，可继续预填或重试`,
+          message: `${meta.label}作品列表读取失败，请重试`,
         });
       }
-    } catch (e) {
-      results.push({
-        platform: pk,
-        label: meta.label,
-        found: false,
-        status: "error",
-        scheduled_at: "",
-        message: `${meta.label}作品列表读取失败，请重试`,
-      });
     }
+  } finally {
+    if (task) await task.finish({ keep: [] }).catch(() => {});
   }
-} finally {
-  if (task) await task.finish({ keep: [] }).catch(() => {});
+  console.log("VERIFY_RESULT:" + JSON.stringify({ results }));
 }
-
-console.log("VERIFY_RESULT:" + JSON.stringify({ results }));

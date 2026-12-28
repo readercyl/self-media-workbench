@@ -506,8 +506,13 @@ class Jobs:
             force=bool(payload.get("force", False)),
         )
         try:
+            target_folder = result.get("folder") or payload["folder_name"]
             result["finalize"] = pipeline.finalize_prefill(
-                self.root, stage, payload["folder_name"], result,
+                self.root,
+                stage,
+                target_folder,
+                result,
+                force_replace=bool(payload.get("force_replace", False)),
             )
         except Exception as exc:
             raise RuntimeError(f"四端定时预填已执行（请勿重复提交），但本地状态回写失败：{exc}")

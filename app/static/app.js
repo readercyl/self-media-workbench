@@ -745,6 +745,11 @@ async function watchPushTask(taskId, folder) {
       return;
     }
     const res = t.result || {};
+    if (res.finalize?.folder_name && res.finalize.folder_name !== folder) {
+      const nextStage = res.finalize.stage || (studioEpKey.includes(':') ? studioEpKey.split(':')[0] : 'ready');
+      studioEpKey = `${nextStage}:${res.finalize.folder_name}`;
+      saveUIState();
+    }
     const rows = Array.isArray(res.results) ? res.results : [];
     const schedCnt = rows.filter(r => r.status === 'scheduled').length;
     const pureOkCnt = rows.filter(r => r.status === 'ok').length;
@@ -2393,10 +2398,11 @@ function _pubPlatTileHtml(k, lbl, d, rec) {
   const on = Boolean(d.platforms[k]);
   const isScheduled = rec?.status === 'scheduled';
   const lockedFull = isScheduled && rec?.scheduled_at ? String(rec.scheduled_at).replace('T', ' ').slice(0, 16) : '';
-  const full = lockedFull || d.rolled[k] || '';
+  const xhsAdjFull = (!isScheduled && k === 'xhs' && rec?.platform_adjusted_at) ? String(rec.platform_adjusted_at).replace('T', ' ').slice(0, 16) : '';
+  const full = lockedFull || xhsAdjFull || d.rolled[k] || '';
   const dyShifted = Boolean(!isScheduled && d.enabled && k === 'dy' && d.shifted?.dy);
   const xhsDt = (!isScheduled && d.enabled && k === 'xhs') ? _parseLocalDT(full) : null;
-  const xhsPlatformShift = Boolean(xhsDt && xhsDt.getTime() < Date.now() + 65 * 60 * 1000);
+  const xhsPlatformShift = Boolean(xhsAdjFull) || Boolean(xhsDt && xhsDt.getTime() < Date.now() + 65 * 60 * 1000);
   const timeTxt = (isScheduled && lockedFull)
     ? (lockedFull.slice(0, 10) !== d.date ? `${lockedFull.slice(5, 10)} ${lockedFull.slice(11, 16)}` : lockedFull.slice(11, 16))
     : (d.enabled && full ? (dyShifted && full.slice(0, 10) !== d.date ? `次日 ${full.slice(11, 16)}` : full.slice(11, 16)) : '仅预填');
@@ -9746,8 +9752,18 @@ document.addEventListener('click', async e => {
         const biliPartition = $('pfBiliPart')?.value?.trim() || '人工智能';
         const biliDesc = $('pfBiliDesc')?.value?.trim() || '';
         const schedOn = $('pfSchedOn') ? Boolean($('pfSchedOn').checked) : false;
-        const scheduleAt = schedOn ? String($('pfSchedAt')?.value || '').replace('T', ' ').trim() : '';
+        let scheduleAt = schedOn ? String($('pfSchedAt')?.value || '').replace('T', ' ').trim() : '';
         const autoSubmit = schedOn && ($('pfAutoSubmit') ? Boolean($('pfAutoSubmit').checked) : false);
+        if (schedOn && onlyPlat === 'dy' && _dyLeadTimeWarn(scheduleAt)) {
+          const suggested = _fmtLocalDT(_minDyScheduleDate(0));
+          const okShift = await showConfirm({
+            title: '抖音定时距当前不足 2 小时',
+            message: `抖音要求至少提前 2 小时定时，你填写的 ${scheduleAt} 会被拒。\n\n是否改用 ${suggested}（当前 +2h05m）继续？`,
+            confirmText: `改用 ${suggested.slice(11, 16)}`,
+          });
+          if (!okShift) return;
+          scheduleAt = suggested;
+        }
         $('modal')?.close();
         const platScheds = {};
         if (schedOn && onlyPlat && scheduleAt) platScheds[onlyPlat] = scheduleAt;

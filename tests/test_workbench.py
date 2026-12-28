@@ -790,6 +790,126 @@ class GetNoteCleanupTests(unittest.TestCase):
         self.assertTrue(updated["BM-001"]["getnote_deleted"])
         self.assertEqual(updated["BM-001"]["transcript_status"], "ok")
 
+    def test_finalize_prefill_protects_scheduled_unless_force_replace(self):
+        proj = metrics.project_dir(self.root)
+        ep_dir = proj / "生产中" / "视频20-测试保护定时"
+        ep_dir.mkdir(parents=True, exist_ok=True)
+        (ep_dir / ".workbench_status.json").write_text(json.dumps({
+            "stage": "ready",
+            "scheduled_publish_at": "2026-12-30T16:08:00+08:00",
+            "scheduled_platforms": ["dy"],
+            "prefill_platforms": {
+                "dy": {
+                    "platform": "dy",
+                    "label": "抖音",
+                    "status": "scheduled",
+                    "scheduled_at": "2026-12-30 16:08",
+                    "warnings": [],
+                    "message": "已定时",
+                },
+            },
+        }, ensure_ascii=False), encoding="utf-8")
+
+        # Non-force retry failure MUST NOT wipe existing scheduled record
+        out1 = pipeline.finalize_prefill(
+            self.root,
+            "ready",
+            ep_dir.name,
+            {"results": [{"platform": "dy", "label": "抖音", "status": "error", "message": "页面超时"}]},
+            force_replace=False,
+        )
+        ep_dir_after = proj / "生产中" / out1["folder_name"]
+        saved = json.loads((ep_dir_after / ".workbench_status.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["prefill_platforms"]["dy"]["status"], "scheduled")
+        self.assertEqual(saved["prefill_platforms"]["dy"]["scheduled_at"], "2026-12-30 16:08")
+        self.assertIn("页面超时", saved["prefill_platforms"]["dy"].get("last_retry_note", ""))
+
+        # Explicit force_replace=True allows updating status
+        out2 = pipeline.finalize_prefill(
+            self.root,
+            "ready",
+            ep_dir_after.name,
+            {"results": [{"platform": "dy", "label": "抖音", "status": "warning", "message": "重新核对中"}]},
+            force_replace=True,
+        )
+        saved2 = json.loads((proj / "生产中" / out2["folder_name"] / ".workbench_status.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved2["prefill_platforms"]["dy"]["status"], "warning")
+
+    def test_publish_prefill_job_uses_renamed_folder_for_finalize(self):
+        mgr = jobs.Jobs(self.root)
+        task = {
+            "id": "t-rename",
+            "payload": {
+                "stage": "producing",
+                "folder_name": "视频21-旧名",
+                "title": "测试标题",
+                "platforms": ["xhs"],
+                "force_replace": False,
+            },
+        }
+        fake_res = {
+            "status": "success",
+            "folder": "视频21-12.30-新名",
+            "platforms": [],
+            "results": [{"platform": "xhs", "label": "小红书", "status": "scheduled", "scheduled_at": "2026-12-30 16:03"}],
+        }
+        with mock.patch.object(pipeline, "prefill_publish_pages", return_value=fake_res), \
+             mock.patch.object(pipeline, "finalize_prefill", return_value={"folder_name": "视频21-12.30-新名"}) as m_fin:
+            out = mgr.publish_prefill(self.store, task)
+        self.assertEqual(m_fin.call_args.args[2], "视频21-12.30-新名")
+        self.assertEqual(m_fin.call_args.kwargs.get("force_replace"), False)
+        self.assertEqual(out["finalize"]["folder_name"], "视频21-12.30-新名")
+
+    def test_prefill_dedup_skips_found_and_downgrades_auto_submit_on_error(self):
+        proj = metrics.project_dir(self.root)
+        ep_dir = proj / "生产中" / "视频22-查重护栏"
+        ep_dir.mkdir(parents=True, exist_ok=True)
+        (ep_dir / "demo.mp4").write_bytes(b"mp4")
+        (ep_dir / "封面-3x4.png").write_bytes(_make_png_bytes(300, 400))
+
+        # 1) Found but unconfirmed scheduled -> MUST skip upload (no subprocess spawn) & mark warning
+        fake_ver = {
+            "folder_name": ep_dir.name,
+            "results": [{"platform": "xhs", "label": "小红书", "found": True, "status": "warning", "scheduled_at": "", "message": "后台已有作品未确认定时"}],
+        }
+        with mock.patch.object(pipeline.paths, "find_bin", return_value="/usr/bin/true"), \
+             mock.patch.object(pipeline, "_check_safety_before_move", return_value=None), \
+             mock.patch.object(pipeline, "verify_scheduled_platforms", return_value=fake_ver), \
+             mock.patch.object(pipeline.subprocess, "Popen") as m_popen:
+            res = pipeline.prefill_publish_pages(
+                self.root, stage="producing", folder_name=ep_dir.name,
+                title="查重护栏测试", hashtags="#AI", platforms=["xhs"],
+                auto_submit=True, skip_scheduled=True, force=True,
+            )
+        m_popen.assert_not_called()
+        self.assertEqual(res["status"], "partial")
+        self.assertEqual(res["results"][0]["status"], "warning")
+
+        # 2) Dedup raises -> auto_submit MUST be downgraded to False & warning attached
+        captured_src = []
+        class _FakeProc:
+            returncode = 0
+            def __init__(self, *a, **kw):
+                self._buf = []
+                self.stdin = mock.Mock(write=lambda s: captured_src.append(s), close=lambda: None)
+                self.stdout = mock.Mock(read=lambda: 'PREFILL_RESULT:{"results":[{"platform":"xhs","label":"小红书","status":"ok","message":"已填齐","warnings":[]}]}\n', close=lambda: None)
+                self.stderr = mock.Mock(read=lambda: "", close=lambda: None)
+            def poll(self): return 0
+
+        with mock.patch.object(pipeline.paths, "find_bin", return_value="/usr/bin/true"), \
+             mock.patch.object(pipeline, "_check_safety_before_move", return_value=None), \
+             mock.patch.object(pipeline, "verify_scheduled_platforms", side_effect=RuntimeError("boom")), \
+             mock.patch.object(pipeline.subprocess, "Popen", side_effect=_FakeProc):
+            res2 = pipeline.prefill_publish_pages(
+                self.root, stage="producing", folder_name=ep_dir.name,
+                title="查重护栏测试", hashtags="#AI", platforms=["xhs"],
+                auto_submit=True, skip_scheduled=True, force=True,
+            )
+        self.assertTrue(captured_src and '"autoSubmit": false' in captured_src[0])
+        self.assertIn("boom", res2["dedup_error"])
+        self.assertEqual(res2["results"][0]["status"], "warning")
+        self.assertTrue(any("前置查重异常" in w for w in res2["results"][0]["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

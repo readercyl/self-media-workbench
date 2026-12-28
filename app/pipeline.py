@@ -1689,7 +1689,9 @@ def prefill_publish_pages(
     if not PUBLISH_PREFILL_SCRIPT.is_file():
         raise ValueError(f"缺少预填脚本：{PUBLISH_PREFILL_SCRIPT.name}")
 
-    # 前置只读查重：正式上传/新建前先查各平台作品管理列表，已有本期定时/发布记录直接跳过并同步状态
+    # 前置只读查重：正式上传/新建前先查各平台作品管理列表，已有本期定时/作品直接跳过防重复新建；
+    # 查重本身失败时，若开了 auto_submit 则强制降级为停在发布前，绝不盲目自动提交！
+    dedup_error = ""
     if skip_scheduled and not force_replace and target_plats and VERIFY_SCHEDULED_SCRIPT.is_file():
         if progress_cb:
             progress_cb("正在查重：核对各平台是否已有本期定时…", 5)
@@ -1703,36 +1705,59 @@ def prefill_publish_pages(
             )
             if ver.get("folder_name") and ver["folder_name"] != folder_name:
                 folder_name = ver["folder_name"]
-                folder = _resolve_episode_dir(data_root, ver.get("stage") or "ready", folder_name)
+                folder = _resolve_episode_dir(data_root, stage, folder_name)
                 assets = _find_episode_assets(folder)
             ver_rows = ver.get("results") or []
             existing_set = set()
             for vr in ver_rows:
                 pk = str(vr.get("platform") or "").strip()
-                if pk and (vr.get("status") == "scheduled" or (vr.get("found") and vr.get("scheduled_at"))):
+                if not pk:
+                    continue
+                if vr.get("status") == "scheduled":
                     existing_set.add(pk)
                     skipped_results.append({
                         "platform": pk,
                         "label": str(vr.get("label") or dict(PUBLISH_PLATFORMS).get(pk, pk)),
-                        "status": str(vr.get("status") or "warning"),
+                        "status": "scheduled",
                         "scheduled_at": str(vr.get("scheduled_at") or ""),
                         "reused_tab": False,
                         "video_reused": True,
-                        "warnings": [] if vr.get("status") == "scheduled" else [str(vr.get("message") or "")],
-                        "message": str(vr.get("message") or "后台已有本期作品，已跳过防重复新建"),
+                        "warnings": [],
+                        "message": str(vr.get("message") or "后台已有本期定时，已跳过防重复新建"),
+                    })
+                elif vr.get("found"):
+                    existing_set.add(pk)
+                    warn_msg = str(vr.get("message") or "后台已有本期作品，未确认定时，已跳过防重复新建（如需重传请勾覆写草稿）")
+                    skipped_results.append({
+                        "platform": pk,
+                        "label": str(vr.get("label") or dict(PUBLISH_PLATFORMS).get(pk, pk)),
+                        "status": "warning",
+                        "scheduled_at": str(vr.get("scheduled_at") or ""),
+                        "reused_tab": False,
+                        "video_reused": True,
+                        "warnings": [warn_msg],
+                        "message": warn_msg,
                     })
             if existing_set:
                 target_plats = [p for p in target_plats if p not in existing_set]
                 if not target_plats:
+                    overall_skip = "success" if all(r.get("status") == "scheduled" for r in skipped_results) else "partial"
                     return {
-                        "status": "success",
+                        "status": overall_skip,
                         "folder": folder_name,
                         "platforms": [],
                         "skipped_scheduled": True,
                         "results": skipped_results,
                     }
-        except Exception:
-            pass
+        except Exception as exc:
+            dedup_error = str(exc)[:160]
+            if auto_submit:
+                auto_submit = False
+            if progress_cb:
+                progress_cb(
+                    f"前置查重失败（{dedup_error}）" + ("，已降级为停在发布前…" if not auto_submit else "…"),
+                    8,
+                )
 
     video_path = folder / assets["video"]["name"]
     cov_43 = ensure_4x3_cover(data_root, folder_name, cov_169, cov_43_orig) if "dy" in target_plats else cov_43_orig
@@ -1853,6 +1878,17 @@ def prefill_publish_pages(
         raise ValueError(f"四端预填返回格式异常：{str(parsed_res)[:200]}")
 
     results = skipped_results + parsed_res["results"]
+    if dedup_error:
+        downgrade_note = f"前置查重异常（{dedup_error}），已拦截自动提交并停在发布前，请人工确认无重复后再发"
+        for r in parsed_res["results"]:
+            ws = list(r.get("warnings") or [])
+            if downgrade_note not in ws:
+                ws.append(downgrade_note)
+            r["warnings"] = ws
+            if r.get("status") == "ok":
+                r["status"] = "warning"
+            if r.get("message") and downgrade_note not in r["message"]:
+                r["message"] = f"{r['message']}；{downgrade_note}"
     statuses = [r.get("status") for r in results]
     if all(s in ("scheduled", "ok", "warning") for s in statuses):
         overall = "success"
@@ -1864,6 +1900,7 @@ def prefill_publish_pages(
         "status": overall,
         "folder": folder_name,
         "platforms": target_plats,
+        "dedup_error": dedup_error,
         "results": results,
     }
 
@@ -2023,6 +2060,7 @@ def finalize_prefill(
     stage: str,
     folder_name: str,
     prefill_result: Dict[str, Any],
+    force_replace: bool = False,
 ) -> Dict[str, Any]:
     """Record per-platform prefill/scheduled outcomes inside .workbench_status.json."""
     folder = _resolve_episode_dir(data_root, stage, folder_name)
@@ -2038,6 +2076,21 @@ def finalize_prefill(
             continue
         st_val = str(r.get("status") or "error")
         sched_str = str(r.get("scheduled_at") or "").strip()
+        prev_rec = prev_plats.get(pk) if isinstance(prev_plats.get(pk), dict) else {}
+        # 保护既有 scheduled 记录：本轮非 scheduled 且未开 force_replace 时绝不覆盖抹掉
+        if prev_rec.get("status") == "scheduled" and st_val != "scheduled" and not force_replace:
+            preserved = dict(prev_rec)
+            note = str(r.get("message") or st_val).strip()
+            if note:
+                preserved["last_retry_note"] = note[:200]
+            preserved["last_retry_at"] = ts_iso
+            merged[pk] = preserved
+            if preserved.get("scheduled_at"):
+                dt_keep = _parse_cst_datetime(str(preserved["scheduled_at"]))
+                if dt_keep and (max_sched_dt is None or dt_keep > max_sched_dt):
+                    max_sched_dt = dt_keep
+            sched_plats.add(pk)
+            continue
         merged[pk] = {
             "platform": pk,
             "label": str(r.get("label") or pk),
@@ -2047,7 +2100,8 @@ def finalize_prefill(
             "account": str(r.get("account") or ""),
             "warnings": list(r.get("warnings") or []),
             "message": str(r.get("message") or ""),
-            "scheduled_at": sched_str,
+            "scheduled_at": sched_str if st_val == "scheduled" else "",
+            "platform_adjusted_at": str(r.get("platform_adjusted_at") or ""),
             "updated_at": ts_iso,
         }
         if st_val == "scheduled" and sched_str:
