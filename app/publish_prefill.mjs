@@ -190,6 +190,277 @@ function durationsMatch(actualDur) {
   return Math.abs(actualDur - VIDEO_DURATION) <= 1.8;
 }
 
+function addWarning(warnings, msg) {
+  const clean = String(msg || "").trim();
+  if (clean && !warnings.includes(clean)) warnings.push(clean);
+}
+
+// 老板硬规：不论「停在发布前」还是「自动提交定时」，结束/点击发布按钮前都必须全量回读核对页面所有字段
+async function verifyXhsPage(page, opts) {
+  const { title, body, tags, cov, enableOriginal, needAiDecl, sched, effectiveSchedFull } = opts;
+  const snap = await page.evaluate(() => {
+    const titleVal = (document.querySelector('input[placeholder="填写标题会有更多赞哦"]')?.value || "").trim();
+    const descTxt = (document.querySelector(".tiptap.ProseMirror")?.innerText || "").trim();
+    const origOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "原创声明")?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
+    const declTxt = (document.querySelector(".declaration-control")?.innerText || "").trim();
+    const schedOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "定时发布" && !e.closest("button"))?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
+    const dtVal = [...document.querySelectorAll("input.d-text")].find(e => /^\d{4}-\d{2}-\d{2}/.test(e.value || ""))?.value || "";
+    const hasCoverImg = [...document.querySelectorAll("div.default img, [class*=ai-cover-layout] img, [class*=cover-preview] img, [class*=cover] img")]
+      .some(img => {
+        const r = img.getBoundingClientRect();
+        return r.width >= 40 && r.height >= 40 && Boolean(img.src) && img.naturalWidth > 0;
+      });
+    const hasCoverBg = [...document.querySelectorAll("div.default, [class*=ai-cover-layout], [class*=cover-preview]")]
+      .some(el => {
+        const bg = getComputedStyle(el).backgroundImage;
+        return bg && bg !== "none" && !bg.includes("gradient");
+      });
+    const origModalOpen = Boolean(document.querySelector(".originalContainer"));
+    const uploadDone = /重新上传|检测为/.test(document.body?.innerText || "");
+    return { titleVal, descTxt, origOn, declTxt, schedOn, dtVal, hasCover: hasCoverImg || hasCoverBg, origModalOpen, uploadDone };
+  });
+  const missing = [];
+  if (title && snap.titleVal !== title) missing.push(`标题不符（当前「${snap.titleVal || "空"}」）`);
+  if (body && !snap.descTxt.includes(body.trim())) missing.push("正文缺失");
+  const missTags = (tags || []).filter(t => !snap.descTxt.includes(t));
+  if (missTags.length) missing.push(`缺话题：${missTags.slice(0, 3).map(t => "#" + t).join(" ")}${missTags.length > 3 ? "等" : ""}`);
+  if (cov && !snap.hasCover) missing.push("封面未确认设置");
+  if (enableOriginal && !snap.origOn) missing.push("原创声明未开启");
+  if (needAiDecl && !snap.declTxt.includes("笔记含AI合成内容")) missing.push("未选「笔记含AI合成内容」");
+  if (snap.origModalOpen) missing.push("原创弹窗未关闭");
+  if (sched) {
+    const targetFull = effectiveSchedFull || sched.full;
+    const [tDate, tTime] = String(targetFull).split(" ");
+    if (!snap.schedOn) missing.push("定时发布开关未开启");
+    else if (!snap.dtVal.includes(tDate) || !snap.dtVal.includes(tTime)) {
+      missing.push(`定时时间不符（当前 ${snap.dtVal || "空"}，目标 ${targetFull}）`);
+    }
+  }
+  return { ok: missing.length === 0, missing, snap };
+}
+
+async function verifyDouyinPage(page, opts) {
+  const { title, body, tags, cov34, cov43, declaration, sched } = opts;
+  const snap = await page.evaluate(() => {
+    const titleVal = (document.querySelector('input[placeholder="填写作品标题，为作品获得更多流量"]')?.value || "").trim();
+    const descTxt = (document.querySelector('[contenteditable="true"].editor-kit-container')?.innerText || "").replace(/\u200b/g, "").trim();
+    const schedOn = [...document.querySelectorAll("label")].find(l => (l.innerText || "").trim() === "定时发布")?.getAttribute("data-checked") === "true";
+    const dtVal = (document.querySelector('input[placeholder="日期和时间"]')?.value || "").trim();
+    const declLbl = [...document.querySelectorAll("div,span")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "自主声明");
+    const declTxt = (declLbl?.parentElement?.parentElement?.innerText || "").replace(/\s+/g, " ").trim();
+    const checkSlot = (lblTxt) => {
+      const el = [...document.querySelectorAll("*")].find(e => e.children.length === 0 && (e.innerText || "").trim() === lblTxt);
+      const box = el?.parentElement?.parentElement || el?.parentElement;
+      const img = box?.querySelector("img");
+      return Boolean(img && img.src && img.naturalWidth > 0);
+    };
+    const hasCov34 = checkSlot("竖封面3:4");
+    const hasCov43 = checkSlot("横封面4:3");
+    const modalOpen = [...document.querySelectorAll("[role=dialog], .semi-modal")].some(d => {
+      const r = d.getBoundingClientRect();
+      const st = getComputedStyle(d);
+      return r.width > 0 && r.height > 0 && st.display !== "none" && st.visibility !== "hidden" && st.opacity !== "0";
+    });
+    const uploadDone = /重新上传/.test(document.body?.innerText || "");
+    return { titleVal, descTxt, schedOn, dtVal, declTxt, hasCov34, hasCov43, modalOpen, uploadDone };
+  });
+  const missing = [];
+  if (title && snap.titleVal !== title) missing.push(`标题不符（当前「${snap.titleVal || "空"}」）`);
+  if (body && !snap.descTxt.includes(body.trim())) missing.push("正文缺失");
+  const missTags = (tags || []).filter(t => !snap.descTxt.includes(t));
+  if (missTags.length) missing.push(`缺话题：${missTags.slice(0, 3).map(t => "#" + t).join(" ")}${missTags.length > 3 ? "等" : ""}`);
+  if (cov34 && !snap.hasCov34) missing.push("竖封面3:4缺失");
+  if (cov43 && !snap.hasCov43) missing.push("横封面4:3缺失");
+  if (declaration === "personal_opinion" && !snap.declTxt.includes("个人观点")) missing.push("自主声明未选「个人观点或见解」");
+  if (declaration === "ai_generated" && !snap.declTxt.includes("AI生成")) missing.push("自主声明未选「内容由AI生成」");
+  if (snap.modalOpen) missing.push("页面仍有弹窗未关闭");
+  if (sched) {
+    if (!snap.schedOn) missing.push("定时发布未勾选");
+    else if (!snap.dtVal.includes(sched.date) || !snap.dtVal.includes(sched.time)) {
+      missing.push(`定时时间不符（当前 ${snap.dtVal || "空"}，目标 ${sched.full}）`);
+    }
+  }
+  return { ok: missing.length === 0, missing, snap };
+}
+
+async function verifyWechatPage(page, opts) {
+  const { fullTitle, wxShortTitle, body, tags, cov, hideLocation, enableOriginal, declaration, sched } = opts;
+  const snap = await page.evaluate(() => {
+    const res = {
+      shortTitle: "",
+      desc: "",
+      loc: "",
+      origOn: false,
+      annotation: "",
+      radioSched: false,
+      dtVal: "",
+      hasCover: false,
+      modalOpen: false,
+    };
+    function walk(r) {
+      if (!r) return;
+      const stEl = r.querySelector('input[placeholder="填写短标题有机会获得更多流量"]');
+      if (stEl) res.shortTitle = (stEl.value || "").trim();
+      const descEl = r.querySelector('.input-editor, [contenteditable="true"]');
+      if (descEl) {
+        const dTxt = (descEl.innerText || "").trim();
+        if (dTxt.length > res.desc.length) res.desc = dTxt;
+      }
+      const pos = r.querySelector(".position-display");
+      if (pos) res.loc = (pos.innerText || "").trim();
+      const dt = r.querySelector('input[placeholder="请选择发表时间"]');
+      if (dt) res.dtVal = (dt.value || "").trim();
+      for (const el of r.querySelectorAll("input[type=radio]")) {
+        if (((el.closest("label, div")?.innerText || "").trim() === "定时") && el.checked) res.radioSched = true;
+      }
+      for (const el of r.querySelectorAll("input[type=checkbox]")) {
+        const box = el.closest(".declare-original-checkbox, .common-checkbox, label, .form-item-content") || el.parentElement?.parentElement;
+        const txt = (box?.innerText || "").replace(/\s+/g, " ");
+        if ((txt.includes("声明后") || txt.includes("声明原创") || txt.includes("原创标记")) && el.checked) res.origOn = true;
+      }
+      for (const el of r.querySelectorAll("span, div")) {
+        const tx = (el.innerText || "").trim();
+        if (el.children.length === 0 && /^(个人观点，仅供参考|含AI生成内容|选择视频标注|无需标注)$/.test(tx)) {
+          if (el.getBoundingClientRect().width > 0) res.annotation = tx;
+        }
+      }
+      for (const img of r.querySelectorAll("img.cover-img-vertical, img.vertical-img-size")) {
+        if (img.src && img.naturalWidth > 0) res.hasCover = true;
+      }
+      for (const el of r.querySelectorAll(".weui-desktop-dialog__wrp, .original-proto-wrapper")) {
+        const cls = String(el.className || "");
+        if (/fade-leave/i.test(cls)) continue;
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        if (rect.width > 0 && rect.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0") {
+          res.modalOpen = true;
+        }
+      }
+      for (const x of r.querySelectorAll("*")) if (x.shadowRoot) walk(x.shadowRoot);
+    }
+    walk(document);
+    return res;
+  });
+  const missing = [];
+  if (wxShortTitle && snap.shortTitle !== wxShortTitle) {
+    missing.push(`短标题不符（当前「${snap.shortTitle || "空"}」）`);
+  } else if (!wxShortTitle && snap.shortTitle) {
+    missing.push(`短标题应留空（当前「${snap.shortTitle}」）`);
+  }
+  if (wxShortTitle && wechatShortTitleWeight(snap.shortTitle) > 16) {
+    missing.push(`短标题超 16 字加权上限`);
+  }
+  if (fullTitle && wxShortTitle !== fullTitle && !snap.desc.includes(fullTitle)) missing.push("视频介绍缺少完整标题");
+  if (body && !snap.desc.includes(body.trim())) missing.push("视频介绍缺少正文");
+  const missTags = (tags || []).filter(t => !snap.desc.includes(t));
+  if (missTags.length) missing.push(`缺话题：${missTags.slice(0, 3).map(t => "#" + t).join(" ")}${missTags.length > 3 ? "等" : ""}`);
+  if (cov && !snap.hasCover) missing.push("封面缺失");
+  if (hideLocation && snap.loc && snap.loc !== "不显示位置") missing.push(`位置未隐藏（当前「${snap.loc}」）`);
+  if (enableOriginal && !snap.origOn) missing.push("未勾选声明原创");
+  if (declaration === "personal_opinion" && snap.annotation !== "个人观点，仅供参考") missing.push(`视频标注未选「个人观点，仅供参考」（当前「${snap.annotation || "空"}」）`);
+  if (declaration === "ai_generated" && snap.annotation !== "含AI生成内容") missing.push(`视频标注未选「含AI生成内容」（当前「${snap.annotation || "空"}」）`);
+  if (snap.modalOpen) missing.push("页面仍有弹窗未关闭");
+  if (sched) {
+    if (!snap.radioSched) missing.push("定时发表单选框未选中");
+    else if (!snap.dtVal.includes(sched.date) || !snap.dtVal.includes(sched.time)) {
+      missing.push(`定时时间不符（当前 ${snap.dtVal || "空"}，目标 ${sched.full}）`);
+    }
+  }
+  return { ok: missing.length === 0, missing, snap };
+}
+
+async function verifyBilibiliPage(page, opts) {
+  const { title, bio, tags, cov, enableOriginal, declaration, partition, sched } = opts;
+  const needOpenAuth = Boolean(enableOriginal);
+  let authSelected = null;
+  if (needOpenAuth) {
+    // 优先直接读 DOM（即使收起也在树内），没有再短开下拉核对后立刻 Escape
+    authSelected = await page.evaluate(() => {
+      const node = [...document.querySelectorAll(".auth-content .option-text, .bcc-select-list-wrap span")].find(e => (e.innerText || "").includes("内容为自制：未经作者允许，禁止转载"));
+      if (!node) return null;
+      return /selected/i.test(String(node.className || "")) || /selected/i.test(String(node.parentElement?.className || ""));
+    });
+    if (authSelected === null) {
+      try {
+        await page.evaluate(() => {
+          const inp = document.querySelector('input[placeholder="请选择符合您视频内容的创作声明"]');
+          if (inp) inp.scrollIntoView({ block: "center" });
+        });
+        await page.click('input[placeholder="请选择符合您视频内容的创作声明"]');
+        await page.waitForTimeout(350);
+        authSelected = await page.evaluate(() => {
+          const node = [...document.querySelectorAll(".auth-content .option-text, .bcc-select-list-wrap span")].find(e => (e.innerText || "").includes("内容为自制：未经作者允许，禁止转载"));
+          if (!node) return null;
+          return /selected/i.test(String(node.className || "")) || /selected/i.test(String(node.parentElement?.className || ""));
+        });
+        await page.evaluate(() => {
+          const inp = document.querySelector('input[placeholder="请选择符合您视频内容的创作声明"]');
+          if (inp) inp.click();
+          const wrap = document.querySelector(".bcc-select-list-wrap");
+          if (wrap && wrap.getBoundingClientRect().width > 0) {
+            const lbl = [...document.querySelectorAll(".creation-statement-container label, .creation-statement-container span, .creation-statement-container p")]
+              .find(e => e.children.length === 0 && (e.innerText || "").includes("创作声明"));
+            if (lbl) lbl.click();
+          }
+        });
+        await page.keyboard.press("Escape").catch(() => {});
+        await page.waitForTimeout(200);
+      } catch (e) {}
+    }
+  }
+  const snap = await page.evaluate(() => {
+    const titleVal = (document.querySelector('input[placeholder="请输入稿件标题"]')?.value || "").trim();
+    const tagsList = [...document.querySelectorAll(".label-item-v2-container")]
+      .map(e => (e.innerText || "").replace(/[×✕\s]+/g, "").trim())
+      .filter(Boolean);
+    const bioTxt = (document.querySelector(".ql-editor")?.innerText || "").trim();
+    const coverEmpty = Boolean(document.querySelector(".cover-empty"));
+    const coverBgOk = [...document.querySelectorAll(".cover-img")].some(el => {
+      const bg = getComputedStyle(el).backgroundImage;
+      return Boolean(bg && bg !== "none" && !bg.includes("gradient"));
+    });
+    const coverImgOk = [...document.querySelectorAll(".cover-preview img, .cover-wrap img, [class*=cover] img")]
+      .some(img => img.getBoundingClientRect().width > 30 && img.naturalWidth > 0);
+    const declVal = (document.querySelector('input[placeholder="请选择符合您视频内容的创作声明"]')?.value || "").trim();
+    const partTxt = (document.querySelector(".video-human-type .selector-container")?.innerText || "").replace(/\s+/g, " ").trim();
+    const swOn = Boolean(document.querySelector(".time-switch-wrp .switch-container-active"));
+    const schedVals = [...document.querySelectorAll(".time-picker p, .time-picker span, .time-container input")]
+      .map(e => ((e.value !== undefined ? e.value : e.innerText) || "").trim())
+      .filter(s => /^\d{2}:\d{2}$/.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s));
+    const uploadDone = /上传完成/.test(document.body?.innerText || "");
+    const modalOpen = [...document.querySelectorAll(".bcc-dialog__wrapper, .cover-modal")].some(d => {
+      const r = d.getBoundingClientRect();
+      const cs = getComputedStyle(d);
+      return r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
+    });
+    return { titleVal, tagsList, bioTxt, coverEmpty, hasCover: !coverEmpty && (coverBgOk || coverImgOk), declVal, partTxt, swOn, schedVals, uploadDone, modalOpen };
+  });
+  const missing = [];
+  if (title && snap.titleVal !== title) missing.push(`标题不符（当前「${snap.titleVal || "空"}」）`);
+  if (snap.tagsList.length === 0) missing.push("标签为空");
+  else if (snap.tagsList.length > 10) missing.push(`标签超 10 个（当前 ${snap.tagsList.length}）`);
+  else if (snap.tagsList.length < 10) {
+    const lowerSet = new Set(snap.tagsList.map(t => t.toLowerCase()));
+    const missTags = (tags || []).filter(t => !lowerSet.has(t.toLowerCase()));
+    if (missTags.length) missing.push(`缺标签：${missTags.slice(0, 3).join("、")}${missTags.length > 3 ? "等" : ""}`);
+  }
+  if (bio && !snap.bioTxt) missing.push("简介为空");
+  if (cov && !snap.hasCover) missing.push("封面缺失");
+  if (declaration === "personal_opinion" && !snap.declVal.includes("个人观点")) missing.push(`创作声明未选「个人观点，仅供参考」（当前「${snap.declVal || "空"}」）`);
+  if (declaration === "ai_generated" && !snap.declVal.includes("AI生成")) missing.push(`创作声明未选「含AI生成内容」（当前「${snap.declVal || "空"}」）`);
+  if (enableOriginal && authSelected === false) missing.push("未勾选「内容为自制：未经作者允许，禁止转载」");
+  if (partition && !snap.partTxt.includes(partition)) missing.push(`分区不符（当前「${snap.partTxt || "空"}」，目标「${partition}」）`);
+  if (snap.modalOpen) missing.push("页面仍有弹窗未关闭");
+  if (sched) {
+    const joined = snap.schedVals.join(" ");
+    if (!snap.swOn) missing.push("定时发布开关未开启");
+    else if (!joined.includes(sched.date) || !joined.includes(sched.time)) {
+      missing.push(`定时时间不符（当前 ${joined || "空"}，目标 ${sched.full}）`);
+    }
+  }
+  return { ok: missing.length === 0, missing, snap };
+}
+
 async function waitUntil(fn, timeoutMs = 180000, stepMs = 1200) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -633,41 +904,59 @@ async function prefillXhs(page) {
     }
   }
 
+  // 结束前/点击定时发布前：强制全量回读核对整页信息（停在发布前与自动提交定时共用同一道关卡）
+  const xhsAudit = await verifyXhsPage(page, {
+    title: TITLE,
+    body: BODY,
+    tags: xhsTags,
+    cov,
+    enableOriginal: ENABLE_ORIGINAL,
+    needAiDecl: XHS_AI_NOTE || DECLARATION === "ai_generated",
+    sched,
+    effectiveSchedFull: effectiveXhsSchedFull,
+  });
+  for (const m of xhsAudit.missing) addWarning(warnings, `小红书${m}`);
+
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
       const uploadedReady = await waitUntil(async () => await page.evaluate(() => /重新上传|检测为/.test(document.body?.innerText || "")), 180000, 1500);
       if (!uploadedReady) {
-        warnings.push("小红书视频仍在上传中，未自动提交");
+        addWarning(warnings, "小红书视频仍在上传中，未自动提交");
       } else {
-      const okGate = await page.evaluate((t) => {
-        const origOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "原创声明")?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
-        const schedOn = [...document.querySelectorAll("span,div")].find(e => e.children.length === 0 && (e.innerText || "").trim() === "定时发布" && !e.closest("button"))?.closest(".custom-switch-card")?.querySelector("input[type=checkbox]")?.checked === true;
-        const dtVal = [...document.querySelectorAll("input.d-text")].find(e => /^\d{4}-\d{2}-\d{2}/.test(e.value || ""))?.value || "";
-        return origOn && schedOn && dtVal.includes(t);
-      }, effectiveXhsSchedTime);
-      if (okGate) {
-        assertSafeActionLabel("定时发布", true);
-        await page.click('loc=role:button[name="定时发布"]');
-        await page.waitForTimeout(4500);
-        const pubUrl = await page.url();
-        const bodyTxt = await page.evaluate(() => (document.body?.innerText || "").slice(0, 600));
-        if (/publish\/success/i.test(pubUrl) || /发布成功/.test(bodyTxt)) {
-          return {
-            status: "scheduled",
-            scheduled_at: effectiveXhsSchedFull,
-            account: initInfo.account,
-            video_reused: reusedVideo,
-            warnings,
-            message: `已自动提交定时发布（${effectiveXhsSchedFull}）`,
-          };
+        const finalAudit = await verifyXhsPage(page, {
+          title: TITLE,
+          body: BODY,
+          tags: xhsTags,
+          cov,
+          enableOriginal: ENABLE_ORIGINAL,
+          needAiDecl: XHS_AI_NOTE || DECLARATION === "ai_generated",
+          sched,
+          effectiveSchedFull: effectiveXhsSchedFull,
+        });
+        if (finalAudit.ok) {
+          assertSafeActionLabel("定时发布", true);
+          await page.click('loc=role:button[name="定时发布"]');
+          await page.waitForTimeout(4500);
+          const pubUrl = await page.url();
+          const bodyTxt = await page.evaluate(() => (document.body?.innerText || "").slice(0, 600));
+          if (/publish\/success/i.test(pubUrl) || /发布成功/.test(bodyTxt)) {
+            return {
+              status: "scheduled",
+              scheduled_at: effectiveXhsSchedFull,
+              account: initInfo.account,
+              video_reused: reusedVideo,
+              warnings,
+              message: `已通过全项核对并自动提交定时发布（${effectiveXhsSchedFull}）`,
+            };
+          }
+          addWarning(warnings, "已点击小红书定时发布，但未检测到成功页，请核对");
+        } else {
+          for (const m of finalAudit.missing) addWarning(warnings, `小红书${m}`);
+          addWarning(warnings, "小红书发布前全项核对未通过，未自动提交");
         }
-        warnings.push("已点击小红书定时发布，但未检测到成功页，请核对");
-      } else {
-        warnings.push("小红书定时发布前校验未通过，未自动提交");
-      }
       }
     } catch (e) {
-      warnings.push("小红书自动提交定时失败，请手动核对");
+      addWarning(warnings, "小红书自动提交定时失败，请手动核对");
     }
   }
 
@@ -676,7 +965,7 @@ async function prefillXhs(page) {
     account: initInfo.account,
     video_reused: reusedVideo,
     warnings,
-    message: warnings.length ? warnings.join("；") : `${reusedFromDraftBox ? "已复用草稿核对完毕" : "已填齐"}（含原创/声明${sched ? `/定时 ${sched.time}` : ""}，停在发布前）`,
+    message: warnings.length ? warnings.join("；") : `${reusedFromDraftBox ? "已复用草稿并全项核对通过" : "全项核对通过"}（标题/话题/封面/原创/声明${sched ? `/定时 ${effectiveXhsSchedFull}` : ""}，停在发布前）`,
   };
 }
 
@@ -933,39 +1222,56 @@ async function prefillDouyin(page) {
     return (m && m[1] !== "好友") ? m[1] : "";
   });
 
+  // 结束前/点击定时发布前：强制全量回读核对整页信息
+  const dyAudit = await verifyDouyinPage(page, {
+    title: TITLE,
+    body: BODY,
+    tags: dyTags,
+    cov34: COV_34,
+    cov43: COV_43 || COV_169,
+    declaration: DECLARATION,
+    sched,
+  });
+  for (const m of dyAudit.missing) addWarning(warnings, `抖音${m}`);
+
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
       const uploadedReady = await waitUntil(async () => await page.evaluate(() => /重新上传/.test(document.body?.innerText || "")), 180000, 1500);
       if (!uploadedReady) {
-        warnings.push("抖音视频仍在上传中，未自动提交");
+        addWarning(warnings, "抖音视频仍在上传中，未自动提交");
       } else {
-      const okGate = await page.evaluate((t) => {
-        const schedOn = [...document.querySelectorAll("label")].find(l => (l.innerText || "").trim() === "定时发布")?.getAttribute("data-checked") === "true";
-        const dtVal = document.querySelector('input[placeholder="日期和时间"]')?.value || "";
-        return schedOn && dtVal.includes(t);
-      }, sched.time);
-      if (okGate && sched.ts >= Date.now() + 2 * 3600 * 1000) {
-        assertSafeActionLabel("发布", true);
-        await page.click('loc=role:button[name="发布"]');
-        await page.waitForTimeout(4500);
-        const pubUrl = await page.url();
-        if (/content\/manage/i.test(pubUrl)) {
-          return {
-            status: "scheduled",
-            scheduled_at: sched.full,
-            account: finalAcc || initInfo.account,
-            video_reused: reusedVideo,
-            warnings,
-            message: `已自动提交定时发布（${sched.full}）`,
-          };
+        const finalAudit = await verifyDouyinPage(page, {
+          title: TITLE,
+          body: BODY,
+          tags: dyTags,
+          cov34: COV_34,
+          cov43: COV_43 || COV_169,
+          declaration: DECLARATION,
+          sched,
+        });
+        if (finalAudit.ok && sched.ts >= Date.now() + 2 * 3600 * 1000) {
+          assertSafeActionLabel("发布", true);
+          await page.click('loc=role:button[name="发布"]');
+          await page.waitForTimeout(4500);
+          const pubUrl = await page.url();
+          if (/content\/manage/i.test(pubUrl)) {
+            return {
+              status: "scheduled",
+              scheduled_at: sched.full,
+              account: finalAcc || initInfo.account,
+              video_reused: reusedVideo,
+              warnings,
+              message: `已通过全项核对并自动提交定时发布（${sched.full}）`,
+            };
+          }
+          addWarning(warnings, "已点击抖音定时发布，但未跳作品管理页，请核对");
+        } else {
+          for (const m of finalAudit.missing) addWarning(warnings, `抖音${m}`);
+          addWarning(warnings, "抖音发布前全项核对未通过，未自动提交");
         }
-        warnings.push("已点击抖音定时发布，但未跳作品管理页，请核对");
-      } else {
-        warnings.push("抖音定时发布前校验未通过，未自动提交");
-      }
       }
     } catch (e) {
-      warnings.push("抖音自动提交定时失败，请手动核对");
+      addWarning(warnings, "抖音自动提交定时失败，请手动核对");
     }
   }
 
@@ -974,7 +1280,7 @@ async function prefillDouyin(page) {
     account: finalAcc || initInfo.account,
     video_reused: reusedVideo,
     warnings,
-    message: warnings.length ? warnings.join("；") : `已填齐（含双封/声明${sched ? `/定时 ${sched.time}` : ""}，停在发布前）`,
+    message: warnings.length ? warnings.join("；") : `全项核对通过（标题/话题/双封/声明${sched ? `/定时 ${sched.full}` : ""}，停在发布前）`,
   };
 }
 
@@ -1402,24 +1708,35 @@ async function prefillWechat(page) {
     }
   }
 
+  // 结束前/点击定时发表前：强制全量回读核对整页信息
+  const wxTags5 = TAGS.slice(0, 5);
+  const wxAudit = await verifyWechatPage(page, {
+    fullTitle: TITLE,
+    wxShortTitle,
+    body: BODY,
+    tags: wxTags5,
+    cov,
+    hideLocation: WX_HIDE_LOCATION,
+    enableOriginal: ENABLE_ORIGINAL,
+    declaration: DECLARATION,
+    sched,
+  });
+  for (const m of wxAudit.missing) addWarning(warnings, `视频号${m}`);
+
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
-      const okGate = await page.evaluate((t) => {
-        let radioOn = false, dtVal = "", locTxt = "";
-        function w(r) {
-          for (const el of r.querySelectorAll("input[type=radio]")) {
-            if (((el.closest("label, div")?.innerText || "").trim() === "定时") && el.checked) radioOn = true;
-          }
-          const inp = r.querySelector('input[placeholder="请选择发表时间"]');
-          if (inp) dtVal = inp.value || "";
-          const pos = r.querySelector(".position-display");
-          if (pos) locTxt = (pos.innerText || "").trim();
-          for (const x of r.querySelectorAll("*")) if (x.shadowRoot) w(x.shadowRoot);
-        }
-        w(document);
-        return radioOn && dtVal.includes(t) && (!locTxt || locTxt === "不显示位置");
-      }, sched.time);
-      if (okGate) {
+      const finalAudit = await verifyWechatPage(page, {
+        fullTitle: TITLE,
+        wxShortTitle,
+        body: BODY,
+        tags: wxTags5,
+        cov,
+        hideLocation: WX_HIDE_LOCATION,
+        enableOriginal: ENABLE_ORIGINAL,
+        declaration: DECLARATION,
+        sched,
+      });
+      if (finalAudit.ok) {
         assertSafeActionLabel("发表", true);
         await page.click('loc=role:button[name="发表"]');
         await page.waitForTimeout(4500);
@@ -1432,15 +1749,16 @@ async function prefillWechat(page) {
             account,
             video_reused: reusedVideo,
             warnings,
-            message: `已自动提交定时发表（${sched.full}）`,
+            message: `已通过全项核对并自动提交定时发表（${sched.full}）`,
           };
         }
-        warnings.push("已点击视频号发表，但未跳列表页，请核对");
+        addWarning(warnings, "已点击视频号发表，但未跳列表页，请核对");
       } else {
-        warnings.push("视频号定时前校验未通过，未自动提交");
+        for (const m of finalAudit.missing) addWarning(warnings, `视频号${m}`);
+        addWarning(warnings, "视频号发布前全项核对未通过，未自动提交");
       }
     } catch (e) {
-      warnings.push("视频号自动提交定时失败，请手动核对");
+      addWarning(warnings, "视频号自动提交定时失败，请手动核对");
     }
   }
 
@@ -1449,7 +1767,7 @@ async function prefillWechat(page) {
     account,
     video_reused: reusedVideo,
     warnings,
-    message: warnings.length ? warnings.join("；") : `已填齐（含原创/不显示位置/标注${sched ? `/定时 ${sched.time}` : ""}，停在发表前）`,
+    message: warnings.length ? warnings.join("；") : `全项核对通过（短标题/介绍/封面/原创/位置/标注${sched ? `/定时 ${sched.full}` : ""}，停在发表前）`,
   };
 }
 
@@ -1596,7 +1914,13 @@ async function prefillBilibili(page) {
         await page.waitForTimeout(350);
         if (!okAuth) warnings.push("未勾选B站「内容为自制：未经作者允许，禁止转载」");
       }
-      // 点页面空白处收起下拉
+      // 点击「创作声明」标题收起下拉（B站该组件不响应 Escape）
+      await page.evaluate(() => {
+        const lbl = [...document.querySelectorAll(".creation-statement-container label, .creation-statement-container span, .creation-statement-container p")]
+          .find(e => e.children.length === 0 && (e.innerText || "").includes("创作声明"));
+        if (lbl) lbl.click();
+        else document.querySelector('input[placeholder="请选择符合您视频内容的创作声明"]')?.click();
+      });
       await page.keyboard.press("Escape").catch(() => {});
     } catch (e) {
       warnings.push("B站创作声明未自动选完，请手动核对");
@@ -1747,41 +2071,59 @@ async function prefillBilibili(page) {
     }
   }
 
+  // 结束前/点击立即投稿前：强制全量回读核对整页信息
+  const biliTags10 = TAGS.slice(0, 10);
+  const biliAudit = await verifyBilibiliPage(page, {
+    title: TITLE,
+    bio: biliBio,
+    tags: biliTags10,
+    cov,
+    enableOriginal: ENABLE_ORIGINAL,
+    declaration: DECLARATION,
+    partition: BILI_PARTITION,
+    sched,
+  });
+  for (const m of biliAudit.missing) addWarning(warnings, `B站${m}`);
+
   if (AUTO_SUBMIT && sched && warnings.length === 0) {
     try {
       const uploadedReady = await waitUntil(async () => await page.evaluate(() => /上传完成/.test(document.body?.innerText || "")), 180000, 1500);
       if (!uploadedReady) {
-        warnings.push("B站视频仍在上传中，未自动提交");
+        addWarning(warnings, "B站视频仍在上传中，未自动提交");
       } else {
-      const okGate = await page.evaluate(({ t, part }) => {
-        const swOn = !!document.querySelector(".time-switch-wrp .switch-container-active");
-        const txt = document.querySelector(".time-container")?.innerText || "";
-        const curPart = document.querySelector(".video-human-type .selector-container")?.innerText || "";
-        const declVal = document.querySelector('input[placeholder="请选择符合您视频内容的创作声明"]')?.value || "";
-        return swOn && txt.includes(t) && (!part || curPart.includes(part)) && declVal.trim().length > 0;
-      }, { t: sched.time, part: BILI_PARTITION });
-      if (okGate) {
-        assertSafeActionLabel("立即投稿", true);
-        await page.click('text="立即投稿" >> nth=0');
-        await page.waitForTimeout(4500);
-        const bodyTxt = await page.evaluate(() => (document.body?.innerText || "").slice(0, 600));
-        if (/稿件投递成功/.test(bodyTxt)) {
-          return {
-            status: "scheduled",
-            scheduled_at: sched.full,
-            account: "",
-            video_reused: reusedVideo,
-            warnings,
-            message: `已自动提交定时投稿（${sched.full}）`,
-          };
+        const finalAudit = await verifyBilibiliPage(page, {
+          title: TITLE,
+          bio: biliBio,
+          tags: biliTags10,
+          cov,
+          enableOriginal: ENABLE_ORIGINAL,
+          declaration: DECLARATION,
+          partition: BILI_PARTITION,
+          sched,
+        });
+        if (finalAudit.ok) {
+          assertSafeActionLabel("立即投稿", true);
+          await page.click('text="立即投稿" >> nth=0');
+          await page.waitForTimeout(4500);
+          const bodyTxt = await page.evaluate(() => (document.body?.innerText || "").slice(0, 600));
+          if (/稿件投递成功/.test(bodyTxt)) {
+            return {
+              status: "scheduled",
+              scheduled_at: sched.full,
+              account: "",
+              video_reused: reusedVideo,
+              warnings,
+              message: `已通过全项核对并自动提交定时投稿（${sched.full}）`,
+            };
+          }
+          addWarning(warnings, "已点击B站投稿，但未检测到成功提示，请核对");
+        } else {
+          for (const m of finalAudit.missing) addWarning(warnings, `B站${m}`);
+          addWarning(warnings, "B站发布前全项核对未通过，未自动提交");
         }
-        warnings.push("已点击B站投稿，但未检测到成功提示，请核对");
-      } else {
-        warnings.push("B站定时前校验未通过，未自动提交");
-      }
       }
     } catch (e) {
-      warnings.push("B站自动提交定时失败，请手动核对");
+      addWarning(warnings, "B站自动提交定时失败，请手动核对");
     }
   }
 
@@ -1790,7 +2132,7 @@ async function prefillBilibili(page) {
     account: "",
     video_reused: reusedVideo,
     warnings,
-    message: warnings.length ? warnings.join("；") : `已填齐（含自制禁转/声明/${BILI_PARTITION}${sched ? `/定时 ${sched.time}` : ""}，停在投稿前）`,
+    message: warnings.length ? warnings.join("；") : `全项核对通过（标题/标签/简介/封面/自制禁转/声明/${BILI_PARTITION}${sched ? `/定时 ${sched.full}` : ""}，停在投稿前）`,
   };
 }
 
