@@ -416,66 +416,37 @@ async function prefillXhs(page) {
         return "clicked";
       });
       if (origRes === "clicked") {
-        // 等原创须知弹窗真正出现 → 勾我已阅读并同意 → 点声明原创 → 等弹窗消失
+        // 等小红书原创声明弹窗 (.originalContainer) 真正出现
         const modalSeen = await waitUntil(async () => {
-          return await page.evaluate(() => {
-            const hasTxt = (document.body?.innerText || "").includes("我已阅读并同意");
-            const hasBtn = [...document.querySelectorAll("button")].some(b => (b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20);
-            return hasTxt || hasBtn;
-          });
+          return await page.evaluate(() => Boolean(document.querySelector(".originalContainer")));
         }, 5000, 300);
         if (modalSeen) {
-          await page.evaluate(() => {
-            const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => {
-              const box = c.closest(".original-proto-wrapper, .agreement, .d-checkbox-wrapper, label, div");
-              const up = box?.parentElement;
-              return ((box?.innerText || "") + " " + (up?.innerText || "")).includes("我已阅读并同意");
-            });
-            if (cb && !cb.checked) {
-              const clickTarget = cb.closest("label") || cb.nextElementSibling || cb;
-              clickTarget.click();
-              if (!cb.checked) cb.click();
-            }
+          // 真实点击 .d-checkbox-simulator 方框（Vue 自定义组件不响应隐藏 input.click）
+          const cbPt = await page.evaluate(() => {
+            const sim = document.querySelector(".originalContainer .d-checkbox-simulator");
+            if (!sim) return null;
+            if (sim.className.includes("checked") && !sim.className.includes("unchecked")) return { already: true };
+            const r = sim.getBoundingClientRect();
+            return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
           });
-          await page.waitForTimeout(350);
-          const snapModal = await page.snapshot();
-          const mCb = snapModal.match(/checkbox (?:\[ref=|@)(\d+)\]?[\s\S]{0,80}(?:text )?"我已阅读并同意"/);
-          if (mCb) {
-            const alreadyCk = await page.evaluate(() => {
-              const cb = [...document.querySelectorAll('input[type="checkbox"]')].find(c => {
-                const box = c.closest(".original-proto-wrapper, .agreement, .d-checkbox-wrapper, label, div");
-                return ((box?.innerText || "") + " " + (box?.parentElement?.innerText || "")).includes("我已阅读并同意");
-              });
-              return Boolean(cb?.checked);
-            });
-            if (!alreadyCk) { await page.click("@" + mCb[1]); await page.waitForTimeout(300); }
+          if (cbPt && !cbPt.already) {
+            await page.mouse.click(cbPt.x, cbPt.y, { label: "check XHS original agreement" });
+            await page.waitForTimeout(350);
           }
-          await waitUntil(async () => await page.evaluate(() => {
-            return [...document.querySelectorAll("button")].some(b =>
-              (b.innerText || "").trim() === "声明原创" &&
-              b.getBoundingClientRect().width > 20 &&
-              !b.disabled &&
-              !/disabled/i.test(String(b.className || ""))
-            );
-          }), 3000, 200);
-          const mBtn = snapModal.match(/button (?:\[ref=|@)(\d+)(?:,\s*loc=role:button\[name="声明原创"\])?\]?[\s\S]{0,30}"声明原创"/);
-          assertSafeActionLabel("声明原创");
-          if (mBtn) {
-            await page.click("@" + mBtn[1]);
-          } else {
-            await page.evaluate(() => {
-              const btn = [...document.querySelectorAll("button")].find(b =>
-                (b.innerText || "").trim() === "声明原创" &&
-                b.getBoundingClientRect().width > 20 &&
-                !b.disabled &&
-                !/disabled/i.test(String(b.className || ""))
-              );
-              if (btn) btn.click();
-            });
+          // 等「声明原创」按钮解除 disabled 并真实点击
+          const btnPt = await waitUntil(async () => await page.evaluate(() => {
+            const node = [...document.querySelectorAll(".originalContainer .circle-button-content, .originalContainer button")]
+              .find(e => (e.innerText || "").trim() === "声明原创");
+            const btn = node ? (node.closest("button") || node) : null;
+            if (!btn || btn.disabled || /disabled/i.test(String(btn.className || ""))) return null;
+            const r = btn.getBoundingClientRect();
+            return r.width > 20 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null;
+          }), 4000, 200);
+          if (btnPt) {
+            assertSafeActionLabel("声明原创");
+            await page.mouse.click(btnPt.x, btnPt.y, { label: "confirm XHS original" });
           }
-          await waitUntil(async () => {
-            return await page.evaluate(() => ![...document.querySelectorAll("button")].some(b => (b.innerText || "").trim() === "声明原创" && b.getBoundingClientRect().width > 20));
-          }, 5000, 300);
+          await waitUntil(async () => await page.evaluate(() => !document.querySelector(".originalContainer")), 5000, 300);
           await page.waitForTimeout(400);
         }
       }
