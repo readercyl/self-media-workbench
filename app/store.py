@@ -1101,6 +1101,8 @@ class Store:
                 doc["title"] = old.get("title", "") if original_title(old) else ""
                 if not original_title(old):
                     doc["original_title_verified"] = False
+            if record.get("getnote_deleted") is True:
+                doc.pop("getnote_id", None)
             doc.setdefault("account_scope", self.default_scope())
             doc.setdefault("source", "个人收集")
             doc.setdefault("starred", False)
