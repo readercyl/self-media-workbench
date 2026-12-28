@@ -2432,8 +2432,14 @@ function pushWrapHtml(ep) {
   const schedDoneCnt = selPlats.length - pendingPlats.length;
   const hasPrev = Boolean(ep.scheduled_publish_at || ep.prefill_at);
   let label = '';
+  let extraCls = '';
   if (!d.enabled) {
-    label = `一键预填发布页（${selPlats.length} 端）`;
+    label = `预填发布页（${selPlats.length} 端 · 不点发布）`;
+    extraCls = ' is-preview';
+  } else if (!d.autoSubmit) {
+    const cnt = pendingPlats.length || selPlats.length;
+    label = `预填定时（${cnt} 端 · 停在发布前）`;
+    extraCls = ' is-preview';
   } else if (selPlats.length && pendingPlats.length === 0) {
     label = `✓ 已全部定时（点此重发）`;
   } else if (schedDoneCnt > 0 && pendingPlats.length > 0) {
@@ -2441,7 +2447,7 @@ function pushWrapHtml(ep) {
   } else {
     label = hasPrev ? `↻ 重新定时发布（${selPlats.length} 端）` : `一键定时发布（${selPlats.length} 端）`;
   }
-  return `<button class="btn push-btn" data-action="start-prefill-direct" ${(!v || !selPlats.length) ? 'disabled' : ''}>${h(label)}</button>`;
+  return `<button class="btn push-btn${extraCls}" data-action="start-prefill-direct" ${(!v || !selPlats.length) ? 'disabled' : ''}>${h(label)}</button>`;
 }
 
 function prefillStatusRowHtml(ep) {
@@ -2735,6 +2741,10 @@ function renderStudio() {
               <div id="pubPlatGrid" class="pub-plat-grid">
                 ${[['xhs', '小红书'], ['dy', '抖音'], ['wx', '视频号'], ['bili', 'B站']].map(([k, lbl]) => _pubPlatTileHtml(k, lbl, pd, pfMap[k])).join('')}
               </div>
+              <div class="pub-mode-seg" role="group" aria-label="提交方式">
+                <button type="button" class="pub-mode-btn is-preview ${!pd.autoSubmit ? 'is-active' : ''}" data-action="set-pub-submit-mode" data-auto-submit="0" ${pd.enabled ? '' : 'disabled'}>停在发布前（不点发布）</button>
+                <button type="button" class="pub-mode-btn ${pd.autoSubmit ? 'is-active' : ''}" data-action="set-pub-submit-mode" data-auto-submit="1" ${pd.enabled ? '' : 'disabled'}>自动提交定时</button>
+              </div>
             </div>
 
             <div class="pub-opts-card">
@@ -2756,7 +2766,6 @@ function renderStudio() {
                 <label class="pub-chip-tog ${pd.enableOriginal ? 'is-on' : ''}"><input type="checkbox" id="pubOptOrig" ${pd.enableOriginal ? 'checked' : ''}>原创</label>
                 <label class="pub-chip-tog ${pd.xhsAiNote ? 'is-on' : ''}"><input type="checkbox" id="pubOptXhsAi" ${pd.xhsAiNote ? 'checked' : ''}>AI合成</label>
                 <label class="pub-chip-tog ${pd.wxHideLocation ? 'is-on' : ''}"><input type="checkbox" id="pubOptWxNoLoc" ${pd.wxHideLocation ? 'checked' : ''}>隐位置</label>
-                <label class="pub-chip-tog ${pd.autoSubmit ? 'is-on' : ''}"><input type="checkbox" id="pubOptAutoSubmit" ${pd.autoSubmit ? 'checked' : ''}>自动提交</label>
                 <label class="pub-chip-tog ${pd.forceReplace ? 'is-on' : ''}"><input type="checkbox" id="pubOptForceReplace" ${pd.forceReplace ? 'checked' : ''}>覆写草稿</label>
               </div>
             </div>
@@ -9530,6 +9539,18 @@ document.addEventListener('click', async e => {
         showCollectModal(state?.dashboard?.collected_at || '');
         return;
       }
+      case 'set-pub-submit-mode': {
+        if (!curEp || !pubSchedDraft) return;
+        const on = btn.dataset.autoSubmit === '1';
+        pubSchedDraft.autoSubmit = on;
+        _savePubDraftSnapshot(pubSchedDraft);
+        persistPubSettingsPatch({ publish_auto_submit: on }, true);
+        document.querySelectorAll('[data-action="set-pub-submit-mode"]').forEach(el => {
+          el.classList.toggle('is-active', (el.dataset.autoSubmit === '1') === on);
+        });
+        paintPush();
+        return;
+      }
       case 'toggle-pub-err-pop':
         _openPubErrPop(curEp);
         return;
@@ -10382,6 +10403,7 @@ document.addEventListener('change', async e => {
       const el = $(id);
       if (el) el.disabled = dis;
     });
+    document.querySelectorAll('[data-action="set-pub-submit-mode"]').forEach(el => { el.disabled = dis; });
     if (dis) _closePubTimePop();
     _savePubDraftSnapshot(pubSchedDraft);
     _paintPubSchedTiles();

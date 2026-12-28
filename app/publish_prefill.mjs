@@ -295,32 +295,104 @@ async function prefillXhs(page) {
   if (hasDraft && !FORCE_REPLACE) {
     return { status: "draft_exists", account: initInfo.account, warnings, message: "小红书发布页已有未提交内容，已跳过防覆盖" };
   }
+  let reusedFromDraftBox = false;
   if (initInfo.hasReupload && durationsMatch(initInfo.vidDur)) {
     reusedVideo = true;
   } else if (initInfo.hasReupload && !FORCE_REPLACE) {
     return { status: "draft_exists", account: initInfo.account, warnings, message: "小红书发布页已有其他视频，已跳过防覆盖" };
-  } else {
-    if (!VIDEO_PATH) throw new Error("缺少成片 MP4 路径");
-    const uploadSel = await page.evaluate(() => {
-      if (document.querySelector("input.upload-input")) return "input.upload-input";
-      if (document.querySelector('input[type="file"][accept*="video"]')) return 'input[type="file"][accept*="video"] >> nth=0';
-      if (document.querySelector('input[type="file"][accept*="mp4"]')) return 'input[type="file"][accept*="mp4"] >> nth=0';
-      return 'input[type="file"] >> nth=0';
+  } else if (!initInfo.hasReupload) {
+    // 老板规定：小红书先查草稿箱，有同名/同时长草稿直接「编辑」复用核对，不新建重复上传
+    const draftBoxInfo = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll("button,div,span,a")].find(e =>
+        /^草稿箱\([1-9]\d*\)$/.test((e.innerText || "").trim()) && e.getBoundingClientRect().width > 0
+      );
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), txt: btn.innerText.trim() };
     });
-    await page.setInputFiles(uploadSel, [VIDEO_PATH]);
-    // 不死等上传进度条走完：标题输入框出现即可先行填表（提单前再确认上传完成）
-    const ready = await waitUntil(async () => {
-      return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
-    }, 60000, 800);
-    if (!ready) throw new Error("等待小红书编辑表单出现超时");
-    await page.waitForTimeout(800);
+    if (draftBoxInfo) {
+      await page.mouse.click(draftBoxInfo.x, draftBoxInfo.y, { label: "open XHS draft box" });
+      const drawerReady = await waitUntil(async () => {
+        const s = await page.snapshot({ scope: "full_page" }).catch(() => "");
+        return /视频笔记\(\d+\)/.test(s) ? s : null;
+      }, 4500, 350);
+      if (drawerReady) {
+        const normTxt = s => String(s || "").replace(/[\s,，｜|!！?？：:]+/g, "").toLowerCase();
+        const targetNorm = normTxt(TITLE);
+        const matchEdit = await page.evaluate(({ tNorm, targetDur }) => {
+          const norm = s => String(s || "").replace(/[\s,，｜|!！?？：:]+/g, "").toLowerCase();
+          const parseDur = s => {
+            const m = String(s || "").match(/(\d+):(\d{2})/);
+            return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+          };
+          const editBtns = [...document.querySelectorAll("button,div,span,a")].filter(e =>
+            e.children.length === 0 && (e.innerText || "").trim() === "编辑" && e.getBoundingClientRect().width > 0
+          );
+          for (const eb of editBtns) {
+            let card = eb.parentElement;
+            for (let up = 0; up < 5 && card; up++) {
+              const txt = (card.innerText || "").replace(/\s+/g, " ").trim();
+              if (txt.includes("保存于") || txt.includes("删除")) break;
+              card = card.parentElement;
+            }
+            const cardTxt = (card?.innerText || "").replace(/\s+/g, " ").trim();
+            const cNorm = norm(cardTxt);
+            const dur = parseDur(cardTxt);
+            const titleHit = tNorm && (cNorm.includes(tNorm) || (tNorm.length >= 6 && cNorm.includes(tNorm.slice(0, 6))));
+            const durHit = targetDur != null && targetDur > 0 && dur != null && Math.abs(dur - targetDur) <= 2.5;
+            if (titleHit || durHit) {
+              const r = eb.getBoundingClientRect();
+              return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), matchedBy: titleHit ? "title" : "duration" };
+            }
+          }
+          return null;
+        }, { tNorm: targetNorm, targetDur: VIDEO_DURATION });
+        if (matchEdit) {
+          await page.mouse.click(matchEdit.x, matchEdit.y, { label: "edit matched XHS draft" });
+          const editedReady = await waitUntil(async () => {
+            return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
+          }, 15000, 500);
+          if (editedReady) {
+            reusedVideo = true;
+            reusedFromDraftBox = true;
+            await page.waitForTimeout(800);
+          }
+        } else {
+          // 未命中草稿则关闭抽屉继续新建上传
+          await page.keyboard.press("Escape").catch(() => {});
+          await page.waitForTimeout(300);
+        }
+      }
+    }
+    if (!reusedVideo) {
+      if (!VIDEO_PATH) throw new Error("缺少成片 MP4 路径");
+      const uploadSel = await page.evaluate(() => {
+        if (document.querySelector("input.upload-input")) return "input.upload-input";
+        if (document.querySelector('input[type="file"][accept*="video"]')) return 'input[type="file"][accept*="video"] >> nth=0';
+        if (document.querySelector('input[type="file"][accept*="mp4"]')) return 'input[type="file"][accept*="mp4"] >> nth=0';
+        return 'input[type="file"] >> nth=0';
+      });
+      await page.setInputFiles(uploadSel, [VIDEO_PATH]);
+      // 不死等上传进度条走完：标题输入框出现即可先行填表（提单前再确认上传完成）
+      const ready = await waitUntil(async () => {
+        return await page.evaluate(() => !!document.querySelector('input[placeholder="填写标题会有更多赞哦"]'));
+      }, 60000, 800);
+      if (!ready) throw new Error("等待小红书编辑表单出现超时");
+      await page.waitForTimeout(800);
+    }
   }
 
-  // 1. 标题 + 话题（小红书 ≤10 个）
-  await page.fill('input[placeholder="填写标题会有更多赞哦"]', TITLE);
+  // 1. 核对并补齐标题 + 话题（小红书 ≤10 个；复用草稿时不重复输入已有内容）
+  const curXhsTitle = await page.evaluate(() => (document.querySelector('input[placeholder="填写标题会有更多赞哦"]')?.value || "").trim());
+  if (curXhsTitle !== TITLE) {
+    await page.fill('input[placeholder="填写标题会有更多赞哦"]', TITLE);
+  }
   if (TITLE.length > 20) warnings.push(`标题 ${TITLE.length} 字超小红书 20 字建议`);
   const xhsTags = TAGS.slice(0, 10);
-  if (BODY || xhsTags.length) {
+  const curXhsDesc = await page.evaluate(() => (document.querySelector(".tiptap.ProseMirror")?.innerText || "").trim());
+  const missingBody = BODY && !curXhsDesc.includes(BODY.trim()) ? BODY : "";
+  const missingTags = xhsTags.filter(t => !curXhsDesc.includes(t));
+  if (missingBody || missingTags.length) {
     await page.evaluate(() => {
       const ed = document.querySelector(".tiptap.ProseMirror");
       if (ed) ed.scrollIntoView({ block: "center" });
@@ -339,8 +411,8 @@ async function prefillXhs(page) {
         if (pt) await page.mouse.click(pt.x, pt.y, { label: "focus XHS rich editor" });
         else await page.click(".tiptap.ProseMirror");
       },
-      BODY,
-      xhsTags,
+      missingBody,
+      missingTags,
       async () => await page.evaluate(() => {
         const pop = document.querySelector("#creator-editor-topic-container, .topic-container, [class*=topic-list], .tippy-content, .d-popover");
         const first = pop ? pop.querySelector(".item, li, [class*=topic-item]") : null;
@@ -580,7 +652,7 @@ async function prefillXhs(page) {
     account: initInfo.account,
     video_reused: reusedVideo,
     warnings,
-    message: warnings.length ? warnings.join("；") : `已填齐（含原创/声明${sched ? `/定时 ${sched.time}` : ""}，停在发布前）`,
+    message: warnings.length ? warnings.join("；") : `${reusedFromDraftBox ? "已复用草稿核对完毕" : "已填齐"}（含原创/声明${sched ? `/定时 ${sched.time}` : ""}，停在发布前）`,
   };
 }
 
