@@ -4450,16 +4450,17 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             <div class="tlib-kw-col-media">
               ${(() => {
                 const matItems = g.items.filter(x => x.m0?.id);
-                const selfItems = g.items.filter(x => !x.m0?.id && (x.topic?.note || (x.topic?.title && _normTopicKw(x.topic.title) !== g.nk)));
+                const selfItems = g.items.filter(x => !x.m0?.id && (x.topic?.origin === 'manual_keyword' || x.topic?.note || (x.topic?.title && _normTopicKw(x.topic.title) !== g.nk)));
+                const selfDetailItems = selfItems.filter(x => x.topic?.note || (x.topic?.title && _normTopicKw(x.topic.title) !== g.nk));
                 if (!matItems.length && !selfItems.length) {
                   return `<span class="tlib-kw-count-pill"><b>0</b> 条</span>`;
                 }
                 const countHtml = matItems.length
                   ? `<span class="tlib-kw-count-pill"><b>${matItems.length}</b> 条</span>`
                   : `<span class="tag blue tlib-kw-self-badge">自创选题</span>`;
-                const selfHtml = selfItems.length
+                const selfHtml = selfDetailItems.length
                   ? `<div class="tlib-kw-self-list">
-                      ${selfItems.map(x => {
+                      ${selfDetailItems.map(x => {
                         const t = x.topic;
                         const showTitle = t.title && _normTopicKw(t.title) !== g.nk;
                         return `<div class="tlib-kw-self-item">
@@ -4492,7 +4493,9 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                       }).join('')}
                     </div>`
                   : '';
-                return `${countHtml}<div class="tlib-kw-media-stack">${selfHtml}${galleryHtml}</div>`;
+                return (selfHtml || galleryHtml)
+                  ? `${countHtml}<div class="tlib-kw-media-stack">${selfHtml}${galleryHtml}</div>`
+                  : countHtml;
               })()}
             </div>
             <div class="tlib-kw-col-time" title="${h(g.latestTs && !Number.isNaN(new Date(g.latestTs).getTime()) ? new Date(g.latestTs).toLocaleString('zh-CN', { hour12: false }) : '')}">${h(fmtCheckTime(g.latestTs) || '—')}</div>
