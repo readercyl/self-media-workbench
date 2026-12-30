@@ -485,7 +485,7 @@ const savedUI = (() => {
 let state = null;
 let tab = savedUI.tab || localStorage.getItem('qc_wb_tab') || 'overview';
 if (tab === 'radar') tab = 'benchmarks';
-if (tab === 'dissect') tab = 'topics';
+if (tab === 'dissect') { tab = 'topics'; savedUI.topicSub = 'dissect'; }
 if (!TABS.some(t => t.id === tab)) tab = 'overview';
 
 let heroEpId = savedUI.heroEpId || '';
@@ -528,7 +528,7 @@ let impTargetManual = false;
 let impScopeManual = false;
 let impClassifyTimer = null;
 let impClassifySeq = 0;
-let topicSub = ['library', 'cocreate', 'used', 'compare'].includes(savedUI.topicSub) ? savedUI.topicSub : 'library';
+let topicSub = ['library', 'dissect', 'cocreate', 'used', 'compare'].includes(savedUI.topicSub) ? savedUI.topicSub : 'library';
 let topicPoolMode = ['keywords', 'library'].includes(savedUI.topicPoolMode) ? savedUI.topicPoolMode : 'keywords';
 let activeCocreateId = savedUI.activeCocreateId || '';
 let ccPoolQuery = '';
@@ -3312,6 +3312,7 @@ function renderGalleryPagerAndBody() {
                 <td>
                   <div class="mt-actions is-stack">
                     ${renderMaterialStageBtn(m.id, stageMap)}
+                    <button type="button" class="btn btn-sm" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
                     <button class="${inStudy ? 'is-study' : 'is-learn-btn'}" data-toggle-study="${h(m.id)}" title="${inStudy ? '再次点击移出学习素材' : '不加入选题，加入「学习素材」学习内容'}">${inStudy ? '✓ 已入学习' : '+ 加入学习'}</button>
                     <button class="del-btn" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}">删除</button>
                   </div>
@@ -3326,6 +3327,7 @@ function renderGalleryPagerAndBody() {
           const canPlay = Boolean(materialVideoCandidates(m).urls.length);
           const footHtml = `
             <button type="button" class="is-play is-ico" data-play-material="${h(m.id)}" ${canPlay ? 'title="看视频" aria-label="看视频"' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看" aria-label="暂无视频直链"'}>▶</button>
+            <button type="button" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
             ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题' })}
             <button type="button" class="copy-ico-btn is-ico" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI" aria-label="复制对标编号">${ICO_COPY}</button>
             <button type="button" class="del-btn is-ico" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}" title="删除" aria-label="删除">×</button>`;
@@ -3468,6 +3470,7 @@ function renderBenchmarks() {
                     <td>
                       <div class="mt-actions is-stack">
                         <button class="is-study" data-toggle-study="${h(m.id)}" title="移出学习素材">移出学习</button>
+                        <button type="button" class="btn btn-sm" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
                         ${renderMaterialStageBtn(m.id, stageMap, { addLabel: '+ 转入选题', addTip: '转为选题并加入选题库' })}
                       </div>
                     </td>
@@ -3483,6 +3486,7 @@ function renderBenchmarks() {
               const footHtml = `
                 <button type="button" class="is-play is-ico" data-play-material="${h(m.id)}" ${canPlay ? 'title="看视频" aria-label="看视频"' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看" aria-label="暂无视频直链"'}>▶</button>
                 <button type="button" class="is-learn-btn" data-open-study-content="${h(m.id)}" title="查看笔记正文与语音逐字稿">内容</button>
+                <button type="button" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
                 ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题', addTip: '转为选题并加入选题库' })}
                 <button type="button" class="is-study is-ico" data-toggle-study="${h(m.id)}" title="移出学习素材" aria-label="移出学习素材">×</button>`;
               return renderMaterialCardShell(m, profileMaps, { footHtml, picked: stageMap.has(m.id) });
@@ -4620,6 +4624,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
           topicIds: g.items.map(x => x.topic.id),
         };
         const canSplit = !isUsed && g.nk !== '__none__' && g.items.length >= 2 && g.items.some(x => !x.matchedEp && x.topic?.decision !== 'confirmed');
+        const hasMatInGroup = g.items.some(x => x.m0?.id);
         return `<div class="tlib-kw-group">
           <div class="tlib-kw-row-3">
             <div class="tlib-kw-col-name">
@@ -4681,7 +4686,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             </div>
             <div class="tlib-kw-col-time" title="${h(g.latestTs && !Number.isNaN(new Date(g.latestTs).getTime()) ? new Date(g.latestTs).toLocaleString('zh-CN', { hour12: false }) : '')}">${h(fmtCheckTime(g.latestTs) || '—')}</div>
             <div class="tlib-kw-col-ops">
-              ${(!isUsed && g.nk !== '__none__') ? `<button type="button" class="btn btn-sm" data-derive-kw-group="${h(g.nk)}" title="基于素材衍生新的独立子选题">衍生</button>${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
+              ${(!isUsed && g.nk !== '__none__') ? `${hasMatInGroup ? `<button type="button" class="btn btn-sm" data-dissect-kw-group="${h(g.nk)}" title="打开爆款拆解台分析视频">拆解</button>` : ''}<button type="button" class="btn btn-sm" data-derive-kw-group="${h(g.nk)}" title="基于素材衍生新的独立子选题">衍生</button>${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
             </div>
           </div>
         </div>`;
@@ -4877,6 +4882,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                   ${renderTopicKwPill(t)}
                   <div class="mt-actions is-stack">
                     <button type="button" class="${x.matchedEp ? 'is-scheduled' : 'is-add'}" data-bind-schedule="${h(t.id)}">${x.matchedEp ? '改任务' : '→ 建任务'}</button>
+                    ${m.id ? `<button type="button" class="btn btn-sm" data-dissect-topic="${h(t.id)}" title="打开爆款拆解台分析视频">拆解</button>` : ''}
                     <button type="button" class="btn btn-sm" data-derive-topic="${h(t.id)}" title="基于此素材再衍生独立子选题">衍生</button>
                     <button type="button" class="del-btn" data-topic-del="${h(t.id)}">移出</button>
                   </div>
@@ -5607,6 +5613,281 @@ function _buildUnifiedUsedCtxs(ctxs) {
   return [...base, ...direct];
 }
 
+async function enqueueAndOpenDissect({ topicId = '', materialId = '' } = {}) {
+  let tid = topicId;
+  if (!tid && materialId) {
+    const existing = (state?.topics || []).find(t => (t.references || []).includes(materialId) && (t.need_dissect || t.decision === 'dissecting'))
+      || (state?.topics || []).find(t => (t.references || []).includes(materialId));
+    if (existing) {
+      tid = existing.id;
+    } else {
+      const created = await post('/api/topics/from-material', { material_ids: [materialId] });
+      tid = created?.topic_ids?.[0] || '';
+    }
+  }
+  if (!tid) return toast('未能定位要拆解的选题');
+  const enq = await post('/api/topics/enqueue', { id: tid, download: true });
+  activeTopicId = tid;
+  activeBmId = '';
+  topicSub = 'dissect';
+  saveUIState();
+  await loadState();
+  switchTab('topics');
+  if (enq?.task_id) {
+    toast('已加入「爆款拆解」，正在后台下载原片…', 3500);
+    pollTask(enq.task_id, '下载原视频与封面').catch(err => toast(err?.message || '原片下载失败，可手动上传 MP4', 4200, 'error'));
+  }
+}
+
+function showPickDissectModal(topicIds = [], groupLabel = '') {
+  const ctxMap = new Map(buildTopicContexts().map(x => [x.topic.id, x]));
+  const rows = topicIds.map(id => ctxMap.get(id)).filter(x => x?.m0?.id);
+  if (!rows.length) return toast('当前选题下暂无带原视频的素材');
+  if (rows.length === 1) return enqueueAndOpenDissect({ topicId: rows[0].topic.id });
+  openModal(`
+    <div class="modal-head"><h3>选择要拆解的素材${groupLabel ? `「${h(groupLabel)}」` : ''}</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-field">
+      <div class="derive-src-list">
+        ${rows.map(x => {
+          const t = x.topic;
+          const m = x.m0 || {};
+          const dur = materialDurText(m);
+          return `<button type="button" class="dissect-pick-row" data-pick-dissect-tid="${h(t.id)}">
+            ${renderCoverBox(m.cover_url, 'tlib-kw-cover', t.title)}
+            <div class="split-topic-info">
+              <div class="split-topic-title" title="${h(t.title)}">${h(t.title)}</div>
+              <div class="split-topic-meta">
+                ${m.author ? `<span>${h(m.author)}</span>` : ''}
+                ${dur ? `<span class="mt-dur-pill">${h(dur)}</span>` : ''}
+                ${(t.need_dissect || t.decision === 'dissecting') ? '<span class="tag tag-xs blue">拆解中</span>' : ''}
+              </div>
+            </div>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn" data-action="close-modal">取消</button></div>
+  `);
+  document.querySelectorAll('[data-pick-dissect-tid]').forEach(el => {
+    el.onclick = () => {
+      const tid = el.dataset.pickDissectTid;
+      $('modal').close();
+      enqueueAndOpenDissect({ topicId: tid }).catch(err => toast(err?.message || '操作失败', 4200, 'error'));
+    };
+  });
+}
+
+function renderDissectDesk(subNav, dissectCtxs) {
+  const allBms = (state?.benchmarks || []).filter(b => b.has_video !== false && b.video_url);
+  const linkedBmIds = new Set(dissectCtxs.map(x => x.matchedBm?.id || x.topic?.bm_id).filter(Boolean));
+  const orphanBms = allBms.filter(b => b.scope === 'topic' && !linkedBmIds.has(b.id));
+
+  let selCtx = dissectCtxs.find(x => x.topic.id === activeTopicId) || null;
+  let selBm = selCtx ? (selCtx.matchedBm || (activeBmId ? allBms.find(b => b.id === activeBmId) : null)) : (allBms.find(b => b.id === activeBmId) || null);
+  if (!selCtx && !selBm) {
+    if (dissectCtxs.length) {
+      selCtx = dissectCtxs[0];
+      selBm = selCtx.matchedBm || null;
+      activeTopicId = selCtx.topic.id;
+      activeBmId = selBm?.id || '';
+    } else if (orphanBms.length) {
+      selBm = orphanBms[0];
+      activeBmId = selBm.id;
+    }
+  }
+
+  const leftCol = `<div class="dissect-side">
+    <div class="card cc-panel">
+      <div class="card-head"><h3 class="card-title">拆解队列</h3><span class="card-note">${dissectCtxs.length}</span></div>
+      ${dissectCtxs.length ? `<div class="bm-list">
+        ${dissectCtxs.map(x => {
+          const t = x.topic;
+          const m = x.m0 || {};
+          const bm = x.matchedBm;
+          const hasVid = Boolean(bm?.mp4_path);
+          const hasCut = Boolean(bm?.dissected && bm?.meta?.frames?.length);
+          const hasTr = Boolean(m.source_content || m.video_transcript);
+          const hasRep = Boolean(t.dissect_report);
+          const isAct = selCtx?.topic.id === t.id;
+          return `<button type="button" class="bm-btn${isAct ? ' active' : ''}" data-select-topic="${h(t.id)}">
+            ${m.cover_url || bm?.cover_url ? `<img src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
+            <div style="min-width:0;flex:1">
+              <div class="bm-name">${h(t.title || m.title || '未命名')}</div>
+              <div class="bm-meta">${h(m.author || '待补充作者')}</div>
+              <div class="dissect-queue-badges">
+                ${hasVid ? '<span class="tag tag-xs green">有原片</span>' : '<span class="tag tag-xs">待下原片</span>'}
+                ${hasCut ? '<span class="tag tag-xs blue">已切3s</span>' : ''}
+                ${hasTr ? '<span class="tag tag-xs green">有逐字稿</span>' : ''}
+                ${hasRep ? '<span class="tag tag-xs purple">复刻卡</span>' : ''}
+              </div>
+            </div>
+          </button>`;
+        }).join('')}
+      </div>` : `<div class="cc-empty-mini">队列为空，去「对标库」或「选题库」点 <b>拆解</b> 即可加入这里</div>`}
+    </div>
+    ${orphanBms.length ? `<div class="card cc-panel">
+      <div class="card-head"><h3 class="card-title">本地原片</h3><span class="card-note">${orphanBms.length}</span></div>
+      <div class="bm-list">
+        ${orphanBms.map(b => `<button type="button" class="bm-btn${!selCtx && selBm?.id === b.id ? ' active' : ''}" data-bm="${h(b.id)}">
+          ${b.cover_url ? `<img src="${h(b.cover_url)}" alt="">` : ''}
+          <div style="min-width:0;flex:1">
+            <div class="bm-name">${h(b.title || b.id)}</div>
+            <div class="bm-meta">${h(b.author || '本地视频')}${b.dissected ? ' · 已切3s' : ''}</div>
+          </div>
+        </button>`).join('')}
+      </div>
+    </div>` : ''}
+  </div>`;
+
+  if (!selCtx && !selBm) {
+    return subNav + `<div class="dissect-layout">${leftCol}
+      <div class="card" style="padding:48px 28px;text-align:center">
+        <div style="font-size:var(--fs-title);font-weight:var(--fw-bold);margin-bottom:8px">爆款视频拆解台</div>
+        <div style="color:var(--muted);max-width:460px;margin:0 auto;line-height:1.7">在「对标库」或「选题库」点任一视频的 <b>拆解</b>，即可在此完成下载／上传原片、切 0–3 秒钩子切片与三联帧、提逐字稿并生成结构化复刻卡。</div>
+      </div>
+    </div>`;
+  }
+
+  const t = selCtx?.topic || null;
+  const m = selCtx?.m0 || {};
+  const bm = selBm;
+  const meta = bm?.meta || {};
+  const hasVid = Boolean(bm?.mp4_path && bm?.video_url);
+  const orient = meta.orientation || 'portrait';
+  const orientCls = orient === 'landscape' ? 'is-landscape' : (orient === 'square' ? 'is-square' : '');
+  const transcript = String(m.source_content || m.video_transcript || '').trim();
+  const rep = t?.dissect_report || null;
+  const busyCut = Boolean(bm && dissectingId === bm.id);
+  const busyDl = Boolean(t && downloadingTopicId === t.id);
+  const busyTr = Boolean(m.id && extractingMatId === m.id);
+  const busyRep = Boolean(t && reportingTopicId === t.id);
+  const unlinkedOpts = allBms.filter(b => b.scope === 'topic' && (!t || b.id !== t.bm_id));
+
+  const mainCol = `<div class="dissect-main">
+    <div class="card">
+      <div class="dissect-head">
+        <div class="dissect-head-info">
+          ${(bm?.cover_url || m.cover_url) ? `<img class="dissect-head-cover" src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
+          <div class="dissect-head-text">
+            <h3 class="dissect-head-title">${h(t?.title || bm?.title || m.title || '未命名视频')}</h3>
+            <div class="dissect-meta-row">
+              ${m.id ? renderPlatformPill(m) : ''}
+              ${m.ref_code ? renderRefCodePill(m.ref_code) : ''}
+              <span>${h(m.author || bm?.author || '—')}</span>
+              ${isHttpUrl(m.url) ? `<a class="link-inline" href="${h(isHttpUrl(m.url))}" target="_blank" rel="noopener noreferrer">原帖 ↗</a>` : ''}
+              ${m.metrics?.likes != null ? `<span>赞 ${compact(m.metrics.likes)}</span>` : ''}
+              ${m.metrics?.saves != null ? `<span>藏 ${compact(m.metrics.saves)}</span>` : ''}
+              ${m.metrics?.comments != null ? `<span>评 ${compact(m.metrics.comments)}</span>` : ''}
+            </div>
+            ${t ? renderTopicKwPill(t) : ''}
+          </div>
+        </div>
+        ${t ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${selCtx?.matchedEp ? '改任务' : '→ 建任务'}</button>
+          <button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="清掉拆解队列标记并退回选题库">退回选题库</button>
+        </div>` : ''}
+      </div>
+      <div class="dissect-actions">
+        <button type="button" class="btn btn-dark btn-sm" ${hasVid ? `data-run-dissect="${h(bm.id)}" data-topic-id="${h(t?.id || '')}"` : 'disabled title="请先下载原片或上传本地 MP4"'} ${busyCut ? 'disabled' : ''}>${busyCut ? '⏳ 切片中…' : '⚡ 切前3秒+三帧'}</button>
+        ${t && m.id ? `<button type="button" class="btn btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : (hasVid ? '↻ 重下原片' : '📥 下载原片')}</button>` : ''}
+        <label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>
+        ${m.id ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" ${busyTr ? 'disabled' : ''}>${busyTr ? '⏳ 提取中…' : (transcript ? '↻ 重提逐字稿' : '🎙️ 提取逐字稿（0扣费）')}</button>` : ''}
+        ${t ? `<button type="button" class="btn btn-sm" data-run-dissect-report="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${busyRep ? 'disabled' : ''}>${busyRep ? '⏳ 生成中…' : (rep ? '↻ 重生复刻卡' : '✨ 生成复刻卡')}</button>` : ''}
+        ${t ? `<button type="button" class="btn btn-sm" data-action="copy-agent-brief" data-topic-id="${h(t.id)}">📋 复制拆解包</button>` : ''}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3 class="card-title">原片与前 3 秒钩子拆解</h3>
+        ${hasVid ? `<button type="button" class="btn btn-sm" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}">全屏观看</button>` : ''}
+      </div>
+      ${hasVid ? `<div class="dissect-video-row">
+        <div class="bm-video-box ${orientCls}">
+          <video controls preload="metadata" playsinline src="${h(bm.video_url)}" poster="${h(bm.cover_url || m.cover_url || '')}"></video>
+        </div>
+        <div style="flex:1;min-width:220px">
+          <div class="card-note">原片已落盘，点上方「⚡ 切前3秒+三帧」可提取循环钩子与关键帧。</div>
+          <div class="dissect-specs">
+            ${meta.duration_sec ? `<span class="tag tag-xs">时长 ${Number(meta.duration_sec).toFixed(1)}s</span>` : ''}
+            ${meta.width && meta.height ? `<span class="tag tag-xs">${meta.width}×${meta.height}</span>` : ''}
+            ${meta.pace_tag ? `<span class="tag tag-xs blue">${h(meta.pace_tag)}</span>` : ''}
+            ${meta.orientation_hint ? `<span class="tag tag-xs">${h(meta.orientation_hint)}</span>` : ''}
+            ${meta.route_hint ? `<span class="tag tag-xs">${h(meta.route_hint)}</span>` : ''}
+          </div>
+        </div>
+      </div>` : `<div class="bm-dropzone" id="bmDropzone" data-upload-topic="${h(t?.id || '')}">
+        ${(m.cover_url) ? `<img class="bm-drop-thumb" src="${h(m.cover_url)}" alt="">` : ''}
+        <div class="card-note">暂无本地原片：可点上方「📥 下载原片」，或把 MP4 拖到这里上传</div>
+        ${t && unlinkedOpts.length ? `<div class="bm-link-row" style="width:100%">
+          <select id="linkBmSelect">
+            <option value="">关联已有本地原片…</option>
+            ${unlinkedOpts.map(b => `<option value="${h(b.id)}">${h(b.title || b.id)}</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-sm" data-action="link-topic-bm" data-topic-id="${h(t.id)}">关联</button>
+        </div>` : ''}
+      </div>`}
+
+      ${(bm?.dissected && Array.isArray(meta.frames) && meta.frames.length) ? `<div class="hook-lab">
+        <div class="card-head" style="margin-bottom:0">
+          <b class="subhead">0–3 秒黄金钩子</b>
+          <span class="card-note">${h(meta.grid || '')}${meta.dissected_at ? ` · ${h(meta.dissected_at)}` : ''}</span>
+        </div>
+        <div class="hook-lab-grid ${orientCls}">
+          <div class="hook-clip-col">
+            <div class="hook-clip-box ${orientCls}">
+              ${meta.hook_clip_url ? `<video controls loop playsinline preload="metadata" src="${h(meta.hook_clip_url)}"></video>` : ''}
+            </div>
+            <span class="card-note" style="text-align:center">前 ${Number(meta.hook_duration_sec || 3).toFixed(1)}s 循环切片</span>
+          </div>
+          <div class="hook-trio">
+            ${meta.frames.map(f => `<div class="hook-frame ${orientCls}" data-zoom="${h(f.url)}">
+              <img src="${h(f.url)}" alt="${h(f.label || '')}">
+              <span class="f-sec">${Number(f.sec || 0).toFixed(1)}s</span>
+              ${f.label ? `<span class="f-lbl">${h(f.label)}</span>` : ''}
+            </div>`).join('')}
+          </div>
+        </div>
+      </div>` : ''}
+    </div>
+
+    ${rep ? `<div class="card">
+      <div class="card-head">
+        <h3 class="card-title">结构化复刻卡</h3>
+        <span class="card-note">${h(rep.provider || 'AI')}${rep.generated_at ? ` · ${h(rep.generated_at)}` : ''}${rep.has_transcript ? ' · 基于逐字稿' : ' · 未提逐字稿（按标题/正文推断）'}</span>
+      </div>
+      <div class="rep-box">
+        ${rep.hook_quote ? `<div class="rep-anchor"><b>原版开头 / 钩子参考</b><span>${h(rep.hook_quote)}</span></div>` : ''}
+        ${rep.replication_anchors ? `<div class="rep-anchor-grid">
+          <div class="rep-anchor"><b>封面复刻点</b><span>${h(rep.replication_anchors.cover || '—')}</span></div>
+          <div class="rep-anchor"><b>标题复刻点</b><span>${h(rep.replication_anchors.title || '—')}</span></div>
+          <div class="rep-anchor"><b>前 3 秒钩子</b><span>${h(rep.replication_anchors.hook_3s || '—')}</span></div>
+        </div>` : ''}
+        ${Array.isArray(rep.structure_segments) && rep.structure_segments.length ? `<div class="rep-segs">
+          ${rep.structure_segments.map(seg => `<div class="rep-seg">
+            <em>${h(seg.span || '')}</em>
+            <div><b>${h(seg.part || '')}</b>${seg.detail ? `：${h(seg.detail)}` : ''}</div>
+          </div>`).join('')}
+        </div>` : ''}
+        ${Array.isArray(rep.pitfalls) && rep.pitfalls.length ? `<div class="rep-anchor"><b>避坑要点</b><span>${rep.pitfalls.map(p => `· ${h(p)}`).join('<br>')}</span></div>` : ''}
+        ${rep.script_notes ? `<div class="rep-anchor"><b>策划与口播备忘</b><span>${h(rep.script_notes)}</span></div>` : ''}
+      </div>
+    </div>` : ''}
+
+    <div class="card">
+      <div class="card-head">
+        <h3 class="card-title">原版口播逐字稿</h3>
+        ${transcript ? `<button type="button" class="btn btn-sm" data-copy="${h(transcript)}">复制逐字稿</button>` : ''}
+      </div>
+      ${transcript
+        ? `<pre class="transcript-pre">${h(transcript)}</pre>`
+        : `<div class="card-note">${m.id ? '尚未提取逐字稿，可点上方「🎙️ 提取逐字稿（0扣费）」获取完整口播词。' : '当前仅含本地原片，暂无关联帖子文案。'}</div>`}
+    </div>
+  </div>`;
+
+  return subNav + `<div class="dissect-layout">${leftCol}${mainCol}</div>`;
+}
+
 function renderTopics() {
   const bms = (state.benchmarks || []).filter(b => b.has_video !== false && b.video_url);
   const ctxs = buildTopicContexts();
@@ -5629,10 +5910,12 @@ function renderTopics() {
 
   const pubEpsCnt = allEps.filter(_isScheduledOrPublished).length;
   const prepEps = activeEpisodes();
+  const dissectCtxs = ctxs.filter(x => Boolean(x.topic?.need_dissect) || x.topic?.decision === 'dissecting');
   const subNav = `<div class="bench-head">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div class="sub-tabs">
         <button class="${topicSub === 'library' ? 'active' : ''}" data-tsub="library">选题库（${kwCount}）</button>
+        <button class="${topicSub === 'dissect' ? 'active' : ''}" data-tsub="dissect">爆款拆解（${dissectCtxs.length}）</button>
         <button class="${topicSub === 'cocreate' ? 'active' : ''}" data-tsub="cocreate">筹备台（${prepEps.length}）</button>
         <button class="${topicSub === 'compare' ? 'active' : ''}" data-tsub="compare">关联预测（${pubEpsCnt}）</button>
         <button class="${topicSub === 'used' ? 'active' : ''}" data-tsub="used">已使用（${usedCtxs.length}）</button>
@@ -5647,6 +5930,10 @@ function renderTopics() {
       return `<button class="btn btn-sm pred-model-btn" data-action="open-pred-model">${h(pillTxt)}</button>`;
     })() : ''}
   </div>`;
+
+  if (topicSub === 'dissect') {
+    return renderDissectDesk(subNav, dissectCtxs);
+  }
 
   if (topicSub === 'cocreate') {
     return renderPrepDesk(subNav, prepEps, ctxs);
@@ -9183,6 +9470,58 @@ document.addEventListener('click', async e => {
     if (btn.dataset.usedOrigin) { usedOriginFilter = btn.dataset.usedOrigin; saveUIState(); return render(); }
     if (btn.dataset.tlview) { if (topicSub === 'used') { usedLibView = btn.dataset.tlview === 'card' ? 'card' : 'list'; } else { topicLibView = btn.dataset.tlview; } saveUIState(); return render(); }
     if (btn.dataset.newepPickKw) { return showNewEpModal(btn.dataset.newepPickKw); }
+    if (btn.dataset.dissectMaterial) {
+      btn.disabled = true;
+      try {
+        await enqueueAndOpenDissect({ materialId: btn.dataset.dissectMaterial });
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (btn.dataset.dissectTopic) {
+      btn.disabled = true;
+      try {
+        await enqueueAndOpenDissect({ topicId: btn.dataset.dissectTopic });
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (btn.dataset.dissectKwGroup) {
+      const info = window.__kwVariantsMap?.[btn.dataset.dissectKwGroup];
+      if (!info) return;
+      return showPickDissectModal(info.topicIds || [], _normalizeKwCasing(info.label || info.raws?.[0] || ''));
+    }
+    if (btn.dataset.runDissect) {
+      const bmId = btn.dataset.runDissect;
+      const tid = btn.dataset.topicId || activeTopicId || '';
+      dissectingId = bmId;
+      render();
+      try {
+        await post('/api/dissect', { id: bmId, topic_id: tid });
+        await loadState();
+        toast('已完成前 3 秒切片与三联帧提取');
+      } finally {
+        dissectingId = '';
+        render();
+      }
+      return;
+    }
+    if (btn.dataset.runDissectReport) {
+      const tid = btn.dataset.runDissectReport;
+      const bmId = btn.dataset.bmId || '';
+      reportingTopicId = tid;
+      render();
+      try {
+        const res = await post('/api/topics/dissect-report', { id: tid, bm_id: bmId });
+        if (res.task_id) await pollTask(res.task_id, '生成爆款复刻卡');
+      } finally {
+        reportingTopicId = '';
+        render();
+      }
+      return;
+    }
     if (btn.dataset.deriveKwGroup) {
       const info = window.__kwVariantsMap?.[btn.dataset.deriveKwGroup];
       if (!info) return;
@@ -10750,6 +11089,14 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.id === 'bmFileInput') {
+    const file = e.target.files?.[0];
+    if (file) {
+      uploadBenchmarkFile(file, e.target.dataset.uploadTopic || activeTopicId || '').catch(err => toast(err.message, 4200, 'error'));
+    }
+    e.target.value = '';
+    return;
+  }
   if (e.target.dataset?.pubPlat && pubSchedDraft) {
     const pk = e.target.dataset.pubPlat;
     pubSchedDraft.platforms[pk] = Boolean(e.target.checked);
@@ -10969,7 +11316,7 @@ function handleWorkbenchTabShortcut(e) {
       return true;
     }
     if (tab === 'topics') {
-      const list = ['library', 'cocreate', 'compare', 'used'];
+      const list = ['library', 'dissect', 'cocreate', 'compare', 'used'];
       const cur = list.includes(topicSub) ? topicSub : list[0];
       const next = list[(list.indexOf(cur) + delta + list.length) % list.length];
       if (next !== topicSub) { topicSub = next; saveUIState(); render(); }

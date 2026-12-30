@@ -760,6 +760,13 @@ def dissect_benchmark(project_dir: Path, cache_dir: Path, bm_id: str) -> Dict[st
             "url": f"/api/cache/frames_{bm_id}/{fname}",
         })
 
+    orientation_hint = {
+        "landscape": "横版原片，竖屏成片需裁切或上下留白排版",
+        "square": "方版原片，竖屏上下补标题与字幕区",
+    }.get(orientation, "竖版原片，可直接参考构图")
+    pace_tag = "快节奏短爆款" if dur <= 45 else ("中节奏干货" if dur <= 120 else "深度长口播")
+    route_hint = "可直走实拍/混剪快线" if orientation == "portrait" else "建议画中画或动效重构竖屏"
+
     meta["orientation"] = orientation
     meta["orientation_hint"] = orientation_hint
     meta["hook_clip_url"] = f"/api/cache/hook_{bm_id}.mp4"
