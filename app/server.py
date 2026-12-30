@@ -16,7 +16,8 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.request import Request, urlopen
 
 import autoresearch
 import classifier
@@ -291,6 +292,122 @@ def _pick_default_report_vid(dash: dict) -> str:
     return str((videos[0] or {}).get("id") or "视频5") if videos else "视频5"
 
 
+def _race_upstream_video(candidates, req_headers, timeout=4.0):
+    """Race candidate (url, extra_headers) pairs in parallel; return first 200/206 (resp, url) or (None, '')."""
+    if not candidates:
+        return None, ""
+    done = threading.Event()
+    lock = threading.Lock()
+    winner = [None, ""]
+
+    def _worker(url, extra_hdrs):
+        hdrs = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            **req_headers,
+            **(extra_hdrs or {}),
+        }
+        resp = None
+        try:
+            resp = urlopen(Request(url, headers=hdrs), timeout=timeout)
+            code = getattr(resp, "status", 200)
+            if code in (200, 206):
+                claimed = False
+                with lock:
+                    if winner[0] is None:
+                        winner[0] = resp
+                        winner[1] = url
+                        claimed = True
+                        done.set()
+                if not claimed:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                return
+            resp.close()
+        except Exception:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+
+    threads = [threading.Thread(target=_worker, args=(u, eh), daemon=True) for u, eh in candidates]
+    for th in threads:
+        th.start()
+    deadline = time.monotonic() + timeout + 0.3
+    while not done.is_set() and time.monotonic() < deadline:
+        if not any(th.is_alive() for th in threads):
+            break
+        done.wait(0.05)
+    with lock:
+        return winner[0], winner[1]
+
+
+def _stream_remote_material_video(handler, mat, head_only=False):
+    raw_url = str(mat.get("video_play_url") or "").strip()
+    if not raw_url.startswith(("http://", "https://")):
+        return handler.send_error(404)
+    parsed = urlparse(raw_url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path or ""
+    range_hdr = handler.headers.get("Range")
+    req_headers = {"Range": range_hdr} if range_hdr else {}
+
+    if host.endswith("xhscdn.com") and path.startswith("/"):
+        round1 = [
+            (f"https://sns-video-bd.xhscdn.com{path}", {}),
+            (f"https://sns-video-hw.xhscdn.com{path}", {}),
+        ]
+        round2 = [
+            (f"https://sns-video-bd.xhscdn.com{path}", {}),
+            (f"https://sns-video-hw.xhscdn.com{path}", {}),
+            (raw_url, {}),
+        ]
+    elif any(k in host for k in ("snssdk.com", "douyin", "amemv.com", "bytecdn", "zjcdn")):
+        dy_hdr = {"Referer": "https://www.douyin.com/"}
+        round1 = [(raw_url, dy_hdr)]
+        round2 = [(raw_url, {"Referer": "https://www.douyin.com/", "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"})]
+    else:
+        round1 = [(raw_url, {})]
+        round2 = [(raw_url, {})]
+
+    resp, _ = _race_upstream_video(round1, req_headers, timeout=4.0)
+    if resp is None:
+        resp, _ = _race_upstream_video(round2, req_headers, timeout=5.0)
+    if resp is None:
+        return handler.send_error(502, "Upstream video unavailable")
+
+    try:
+        status = getattr(resp, "status", 200)
+        handler.send_response(status)
+        ct = resp.headers.get("Content-Type") or "video/mp4"
+        if "octet-stream" in ct.lower():
+            ct = "video/mp4"
+        handler.send_header("Content-Type", ct)
+        handler.send_header("Accept-Ranges", "bytes")
+        handler.send_header("Cache-Control", "no-store")
+        for hname in ("Content-Length", "Content-Range"):
+            val = resp.headers.get(hname)
+            if val:
+                handler.send_header(hname, val)
+        handler.end_headers()
+        if head_only:
+            return
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            handler.wfile.write(chunk)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+        return
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
 def _extract_video_id_from_folder(folder_name: str, res=None) -> str:
     if isinstance(res, dict) and res.get("video_id"):
         return str(res["video_id"]).strip()
@@ -511,6 +628,26 @@ def serve(root, port=0, builder=None, workspace=None):
                     return _serve_file_with_range(self, fp)
                 except FileNotFoundError:
                     return self.send_error(404)
+            if path.startswith("/api/media/stream/"):
+                if not self.host_ok():
+                    return self.send_error(403)
+                mid = unquote(path[len("/api/media/stream/"):]).strip()
+                if not mid:
+                    return self.send_error(404)
+                st_tmp = Store(root, service_sink=manager.record_service)
+                try:
+                    mat = st_tmp.get("materials", mid)
+                finally:
+                    st_tmp.close()
+                if not mat:
+                    return self.send_error(404)
+                items = dissect.scan_local_benchmarks(proj_dir, dissect_cache_dir)
+                local = next((x for x in items if x.get("has_video") and x.get("mp4_path") and (
+                    x.get("material_id") == mid
+                )), None)
+                if local:
+                    return _serve_file_with_range(self, Path(local["mp4_path"]))
+                return _stream_remote_material_video(self, mat, head_only=head_only)
             if path.startswith("/api/media/bm-cover/") or path.startswith("/api/media/bm-video/"):
                 is_cover = path.startswith("/api/media/bm-cover/")
                 bm_id = path.rsplit("/", 1)[-1]

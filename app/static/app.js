@@ -3039,6 +3039,10 @@ function materialVideoCandidates(m) {
   if (localBm?.video_url) out.push(localBm.video_url);
   const raw = String(m?.video_play_url || '').trim();
   if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    if (m?.id) {
+      const proxyUrl = `/api/media/stream/${encodeURIComponent(m.id)}`;
+      if (!out.includes(proxyUrl)) out.push(proxyUrl);
+    }
     try {
       const u = new URL(raw);
       if (u.hostname.toLowerCase().endsWith('.xhscdn.com') && u.pathname && u.pathname.startsWith('/')) {
