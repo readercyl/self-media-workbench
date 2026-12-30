@@ -5983,6 +5983,9 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
   const coverSrc = bm?.cover_url || m.cover_url || '';
   const orient = meta.orientation || 'portrait';
   const orientCls = orient === 'landscape' ? 'is-landscape' : (orient === 'square' ? 'is-square' : '');
+  const dsAspectRatio = (meta.width > 0 && meta.height > 0)
+    ? `${meta.width} / ${meta.height}`
+    : (orient === 'landscape' ? '16 / 9' : (orient === 'square' ? '1 / 1' : '9 / 16'));
   const transcript = String(m.source_content || m.video_transcript || '').trim();
   const trRaw = String(m.transcript_raw || '').trim();
   const trSegs = Array.isArray(m.transcript_segments) ? m.transcript_segments : [];
@@ -6090,10 +6093,10 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           ${meta.orientation_hint ? `<span class="tag tag-xs">${h(meta.orientation_hint)}</span>` : ''}
           ${meta.route_hint ? `<span class="tag tag-xs">${h(meta.route_hint)}</span>` : ''}
         </div>
-        <div class="ds-media-strip ${orientCls}${hasCut ? '' : ' is-single'}">
+        <div class="ds-media-strip ${orientCls}${hasCut ? '' : ' is-single'}" style="--ds-ar:${dsAspectRatio}">
           <div class="ds-media-tile">
             <div class="ds-media-box">
-              <video controls preload="metadata" playsinline src="${h(bm.video_url)}" poster="${h(coverSrc)}"></video>
+              <video controls preload="metadata" playsinline src="${h(bm.video_url)}#t=0.1"></video>
             </div>
             <span class="ds-media-cap">原片${meta.duration_sec ? ` · ${Number(meta.duration_sec).toFixed(1)}s` : ''}</span>
           </div>
@@ -6114,7 +6117,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           ` : ''}
         </div>
         ${repReady && rep.hook_quote ? `<div class="hook-quote-strip">
-          <span class="hook-quote-tag">${h(rep.hook_type || '开头原话')}</span>
+          <span class="hook-quote-tag">开头第一句</span>
           <span class="hook-quote-txt">${h(rep.hook_quote)}</span>
         </div>` : ''}
       ` : `<div class="bm-dropzone" id="bmDropzone" data-upload-topic="${h(t?.id || '')}">
