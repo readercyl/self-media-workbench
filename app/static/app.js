@@ -6080,7 +6080,6 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${hasVid ? `<button type="button" class="btn btn-sm" data-run-dissect="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" ${busyCut ? 'disabled' : ''}>${busyCut ? '⏳ 切片中…' : (hasCut ? '↻ 重切 3s' : '⚡ 切 3s 帧')}</button>` : ''}
-          ${hasVid ? `<button type="button" class="btn btn-sm" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}">放大播放</button>` : ''}
           ${!hasVid && t && m.id ? `<button type="button" class="btn btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : '📥 下载原片'}</button>` : ''}
           ${!hasVid ? `<label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>` : ''}
         </div>
@@ -6094,27 +6093,41 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           ${meta.route_hint ? `<span class="tag tag-xs">${h(meta.route_hint)}</span>` : ''}
         </div>
         <div class="ds-media-strip ${orientCls}${hasCut ? '' : ' is-single'}" style="--ds-ar:${dsAspectRatio}">
-          <div class="ds-media-tile">
-            <div class="ds-media-box">
-              <video controls preload="metadata" playsinline src="${h(bm.video_url)}#t=0.1"></video>
-              <button type="button" class="ds-zoom-btn" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" title="弹窗放大播放" aria-label="弹窗放大播放">${ICO_FS}</button>
+          <div class="ds-media-tile is-video">
+            <div id="bmFrame" class="ds-media-box" data-action="bm-toggle-play" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" title="单击播放/暂停，双击放大播放">
+              <video id="bmVideo" preload="metadata" playsinline disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback" src="${h(bm.video_url)}#t=0.1"></video>
+            </div>
+            <div class="vid-ctrl ds-vid-ctrl">
+              <button id="bmPlayBtn" class="vid-btn" type="button" data-action="bm-toggle-play">${ICO_PLAY}</button>
+              <input id="bmSeek" class="vid-seek" type="range" min="0" max="1000" value="0">
+              <button id="bmMuteBtn" class="vid-btn" type="button" data-action="bm-toggle-mute">${ICO_VOL}</button>
+              <button class="vid-btn" type="button" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" title="放大播放" aria-label="放大播放">${ICO_FS}</button>
             </div>
             <span class="ds-media-cap">原片${meta.duration_sec ? ` · ${Number(meta.duration_sec).toFixed(1)}s` : ''}</span>
           </div>
           ${hasCut ? `
-            <div class="ds-media-tile is-hook">
-              <div class="ds-media-box">
-                ${meta.hook_clip_url ? `<video controls loop playsinline preload="metadata" src="${h(meta.hook_clip_url)}"></video>` : ''}
+            <div class="ds-media-tile is-video is-hook">
+              <div id="hookFrame" class="ds-media-box" data-action="hook-toggle-play" title="单击播放/暂停">
+                ${meta.hook_clip_url ? `<video id="hookVideo" loop preload="metadata" playsinline disablepictureinpicture controlslist="nodownload nofullscreen noremoteplayback" src="${h(meta.hook_clip_url)}"></video>` : ''}
+              </div>
+              <div class="vid-ctrl ds-vid-ctrl">
+                <button id="hookPlayBtn" class="vid-btn" type="button" data-action="hook-toggle-play">${ICO_PLAY}</button>
+                <input id="hookSeek" class="vid-seek" type="range" min="0" max="1000" value="0">
+                <button id="hookMuteBtn" class="vid-btn" type="button" data-action="hook-toggle-mute">${ICO_VOL}</button>
               </div>
               <span class="ds-media-cap">前 ${Number(meta.hook_duration_sec || 3).toFixed(1)}s 循环</span>
             </div>
-            ${meta.frames.map(f => `<div class="ds-media-tile is-frame">
+            ${meta.frames.map((f, i) => {
+              const role = String(f.tag || f.label || '').replace(/^\d+(?:\.\d+)?s\s*/, '').trim() || `第 ${i + 1} 帧`;
+              return `<div class="ds-media-tile is-frame">
               <div class="ds-media-box" data-zoom="${h(f.url)}">
-                <img src="${h(f.url)}" alt="${h(f.tag || f.label || '')}">
+                <img src="${h(f.url)}" alt="${h(role)}">
                 <span class="f-sec">${Number(f.sec || 0).toFixed(1)}s</span>
               </div>
-              <span class="ds-media-cap">${h(f.tag || f.label || `${Number(f.sec || 0).toFixed(1)}s`)}</span>
-            </div>`).join('')}
+              <div class="ds-frame-foot">${h(role)}</div>
+              <span class="ds-media-cap">第 ${i + 1} 帧</span>
+            </div>`;
+            }).join('')}
           ` : ''}
         </div>
         ${repReady && rep.hook_quote ? `<div class="hook-quote-strip">
