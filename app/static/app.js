@@ -5995,26 +5995,22 @@ function renderTopics() {
       </div>
       ${topicSub === 'library' ? `<button type="button" class="btn btn-dark btn-sm" data-action="open-create-topic-kw">+ 新建选题</button>` : ''}
       ${topicSub === 'cocreate' ? `<button class="btn btn-dark btn-sm" data-action="open-new-ep">+ 新建视频任务</button>` : ''}
+      ${topicSub === 'compare' ? (() => {
+        const epNum = ep => Number(ep?.num) || Number(String(ep?.video_id || ep?.folder_name || '').match(/\d+/)?.[0]) || 0;
+        const cmpEps = allEps
+          .filter(_isScheduledOrPublished)
+          .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
+        const curVal = (compareEpFilter !== 'all' && cmpEps.some(x => x.video_id === compareEpFilter)) ? compareEpFilter : 'all';
+        const opts = [`<option value="all"${curVal === 'all' ? ' selected' : ''}>全部（${cmpEps.length}）</option>`]
+          .concat(cmpEps.map(ep => `<option value="${h(ep.video_id)}"${curVal === ep.video_id ? ' selected' : ''}>${h(ep.video_id)}</option>`)).join('');
+        return `<select id="compareEpSelect" class="sel-pill" aria-label="选择期次" style="min-width:120px;padding:6px 32px 6px 14px;font-size:var(--fs-body);font-weight:var(--fw-medium)">${opts}</select>`;
+      })() : ''}
     </div>
     ${topicSub === 'compare' ? (() => {
-      const epNum = ep => Number(ep?.num) || Number(String(ep?.video_id || ep?.folder_name || '').match(/\d+/)?.[0]) || 0;
-      const cmpEps = allEps
-        .filter(_isScheduledOrPublished)
-        .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
-      const curVal = (compareEpFilter !== 'all' && cmpEps.some(x => x.video_id === compareEpFilter)) ? compareEpFilter : 'all';
-      const opts = [`<option value="all"${curVal === 'all' ? ' selected' : ''}>全部期次（${cmpEps.length}）</option>`]
-        .concat(cmpEps.map(ep => {
-          const rawT = String(ep.publish_title || ep.short_title || ep.folder_name || '');
-          const shortT = rawT.length > 16 ? `${rawT.slice(0, 16)}…` : rawT;
-          return `<option value="${h(ep.video_id)}"${curVal === ep.video_id ? ' selected' : ''}>${h(ep.video_id)} · ${h(shortT)}</option>`;
-        })).join('');
       const pm = state?.prediction?.model || {};
       const looX = pm.metrics_summary?.loo_cv?.by_platform?.xhs || {};
       const pillTxt = pm.version ? `预测准度 · ${pm.version}${looX.band_hit_pct != null ? `（±30% 猜中 ${looX.band_hit_pct}%）` : ''}` : '预测准度';
-      return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <select id="compareEpSelect" class="sel-pill" aria-label="选择期次" style="max-width:240px;font-size:var(--fs-meta);padding:5px 26px 5px 11px">${opts}</select>
-        <button class="btn btn-sm pred-model-btn" data-action="open-pred-model">${h(pillTxt)}</button>
-      </div>`;
+      return `<button class="btn btn-sm pred-model-btn" data-action="open-pred-model">${h(pillTxt)}</button>`;
     })() : ''}
   </div>`;
 
