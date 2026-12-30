@@ -108,6 +108,50 @@ def voice_guide_path(data_root: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
+def whisper_model_path(data_root: Optional[Path] = None, configured: str = "") -> Optional[Path]:
+    """Locate a local faster-whisper CTranslate2 model directory (must contain model.bin)."""
+    def _valid(cand: Path) -> Optional[Path]:
+        try:
+            r = cand.expanduser().resolve()
+            if r.is_dir() and (r / "model.bin").is_file():
+                return r
+        except OSError:
+            pass
+        return None
+
+    env_mp = os.environ.get("WORKBENCH_WHISPER_MODEL", "").strip()
+    if env_mp:
+        hit = _valid(Path(env_mp))
+        if hit:
+            return hit
+    if str(configured or "").strip():
+        hit = _valid(Path(str(configured).strip()))
+        if hit:
+            return hit
+    ws = get_workspace(data_root)
+    rank = {"small": 0, "medium": 1, "base": 2, "large-v3-turbo": 3, "large-v3": 4, "tiny": 5}
+    found = []
+    for base in (ws / ".local-state" / "models", ws / "models"):
+        if base.is_dir():
+            for child in base.iterdir():
+                if child.is_dir() and "whisper" in child.name.lower() and _valid(child):
+                    score = next((v for k, v in rank.items() if k in child.name.lower()), 9)
+                    found.append((score, child.name, child.resolve()))
+    hf_hub = Path.home() / ".cache" / "huggingface" / "hub"
+    if hf_hub.is_dir():
+        for repo in hf_hub.glob("models--*--*whisper*"):
+            snaps = repo / "snapshots"
+            if snaps.is_dir():
+                for snap in snaps.iterdir():
+                    if _valid(snap):
+                        score = next((v for k, v in rank.items() if k in repo.name.lower()), 9)
+                        found.append((score, repo.name, snap.resolve()))
+    if found:
+        found.sort(key=lambda x: (x[0], x[1]))
+        return found[0][2]
+    return None
+
+
 def find_bin(name: str, env_var: Optional[str] = None) -> str:
     if env_var:
         override = os.environ.get(env_var, "").strip()

@@ -104,6 +104,8 @@ def _build_benchmark_item(
         width = int((meta or {}).get("width") or 0)
         height = int((meta or {}).get("height") or 0)
         orientation = str((meta or {}).get("orientation") or _orientation_of(width, height))
+    frames_ok = bool(meta and isinstance(meta.get("frames"), list) and len(meta.get("frames") or []) > 0)
+    dissected_ok = bool(not cover_only and (hook_ok or has_sheet) and frames_ok)
     return {
         "id": key,
         "scope": scope,
@@ -121,6 +123,7 @@ def _build_benchmark_item(
         "cover_path": str(cover) if cover else "",
         "has_sheet": has_sheet,
         "has_hook_clip": hook_ok,
+        "dissected": dissected_ok,
         "hook_clip_url": f"/api/cache/hook_{key}.mp4" if hook_ok else "",
         "sheet_url": f"/api/cache/sheet_{key}.jpg" if (not cover_only and (cache_dir / f"sheet_{key}.jpg").is_file()) else "",
         "cover_url": f"/api/media/bm-cover/{key}" if cover else "",

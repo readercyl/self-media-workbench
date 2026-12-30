@@ -37,6 +37,7 @@ import public_pretrain
 import server
 import sponsor
 import store as store_mod
+import transcribe
 from store import Store
 
 
@@ -1129,6 +1130,70 @@ class GetNoteCleanupTests(unittest.TestCase):
         self.assertIn("boom", res2["dedup_error"])
         self.assertEqual(res2["results"][0]["status"], "warning")
         self.assertTrue(any("前置查重异常" in w for w in res2["results"][0]["warnings"]))
+
+
+class DissectAndTranscribeTests(unittest.TestCase):
+    def test_build_benchmark_item_sets_dissected_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache = root / "cache"
+            cache.mkdir()
+            mp4 = root / "demo.mp4"
+            mp4.write_bytes(b"\x00" * 64)
+            item_raw = dissect._build_benchmark_item(
+                mp4, cache, scope="topic", episode="选题待立项", stage="topic",
+                author="测试", date_str="2026-12-30", title="测试片",
+            )
+            self.assertFalse(item_raw["dissected"])
+            key = item_raw["id"]
+            (cache / f"hook_{key}.mp4").write_bytes(b"\x00" * 32)
+            (cache / f"meta_{key}.json").write_text(json.dumps({
+                "width": 1080, "height": 1920,
+                "frames": [{"index": 0, "sec": 0.2, "tag": "0.2s 首帧钩子", "url": f"/api/cache/frames_{key}/f00.jpg"}],
+            }), encoding="utf-8")
+            item_cut = dissect._build_benchmark_item(
+                mp4, cache, scope="topic", episode="选题待立项", stage="topic",
+                author="测试", date_str="2026-12-30", title="测试片",
+            )
+            self.assertTrue(item_cut["dissected"])
+            self.assertTrue(item_cut["has_hook_clip"])
+
+    def test_split_oral_sentences_breaks_wall_of_text(self):
+        dense = "每天一分钟学习一个AI小知识。今天我们来讲到底如何开始使用AI智能体！首先你需要一台电脑，下载一个AI软件。"
+        segs = transcribe.split_oral_sentences(dense)
+        self.assertGreaterEqual(len(segs), 3)
+        self.assertTrue(segs[0]["text"].startswith("每天一分钟"))
+        self.assertIsNone(segs[0]["start"])
+
+    def test_dissect_report_blocks_missing_transcript(self):
+        with tempfile.TemporaryDirectory() as td:
+            data_root = Path(td) / "数据"
+            data_root.mkdir()
+            store_mod.initialize(data_root, builder="none")
+            st = Store(data_root)
+            try:
+                m = st.material({"url": "https://www.xiaohongshu.com/explore/abc123def456abc123def456", "title": "测试视频"})
+                tp, _ = st.simple_topic("测试选题", [m["id"]], "material")
+                mgr = jobs.Jobs(data_root)
+                task = {"id": "task:test", "kind": "dissect_report", "payload": {"topic_id": tp["id"], "builder": "none"}}
+                with self.assertRaises(ValueError) as ctx:
+                    mgr.dissect_report(st, task)
+                self.assertIn("逐字稿", str(ctx.exception))
+            finally:
+                st.close()
+
+    def test_whisper_model_path_prefers_env_and_configured(self):
+        with tempfile.TemporaryDirectory() as td:
+            env_dir = Path(td) / "env-whisper"
+            cfg_dir = Path(td) / "cfg-whisper"
+            env_dir.mkdir()
+            cfg_dir.mkdir()
+            (env_dir / "model.bin").write_bytes(b"1")
+            (cfg_dir / "model.bin").write_bytes(b"1")
+            with mock.patch.dict(os.environ, {"WORKBENCH_WHISPER_MODEL": str(env_dir)}):
+                self.assertEqual(transcribe.paths.whisper_model_path(configured=str(cfg_dir)), env_dir.resolve())
+            with mock.patch.dict(os.environ, {"WORKBENCH_WHISPER_MODEL": ""}):
+                self.assertEqual(transcribe.paths.whisper_model_path(configured=str(cfg_dir)), cfg_dir.resolve())
 
 
 if __name__ == "__main__":

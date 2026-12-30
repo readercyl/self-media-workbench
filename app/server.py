@@ -847,6 +847,13 @@ def serve(root, port=0, builder=None, workspace=None):
                         proj_dir, dissect_cache_dir, tmp_upload,
                         filename=filename, topic=topic, material=material, episode_dir=episode_dir,
                     )
+                    if saved and saved.get("mp4_path"):
+                        try:
+                            dissect.dissect_benchmark(proj_dir, dissect_cache_dir, saved["id"])
+                            fresh = dissect.scan_local_benchmarks(proj_dir, dissect_cache_dir)
+                            saved = next((x for x in fresh if x["id"] == saved["id"]), saved)
+                        except Exception:
+                            pass
                     if topic:
                         store.decide(topic_id, {"bm_id": saved["id"], "need_dissect": True})
                     return self.reply(saved)
@@ -979,8 +986,14 @@ def serve(root, port=0, builder=None, workspace=None):
                         raise ValueError("选题不存在")
                     if bm_id:
                         items = dissect.scan_local_benchmarks(proj_dir, dissect_cache_dir)
-                        if not any(x["id"] == bm_id for x in items):
+                        target_bm = next((x for x in items if x["id"] == bm_id), None)
+                        if not target_bm:
                             raise ValueError("所选本地对标原片不存在")
+                        if target_bm.get("mp4_path") and not target_bm.get("dissected"):
+                            try:
+                                dissect.dissect_benchmark(proj_dir, dissect_cache_dir, bm_id)
+                            except Exception:
+                                pass
                     patch = {"bm_id": bm_id}
                     if bm_id:
                         patch["need_dissect"] = True
@@ -1128,7 +1141,13 @@ def serve(root, port=0, builder=None, workspace=None):
                     mid = payload.get("material_id", "")
                     if not mid or not store.get("materials", mid):
                         raise ValueError("素材不存在")
-                    return self.reply({"task_id": manager.submit("extract", {"material_id": mid, "retry": bool(payload.get("retry", False))})}, 202)
+                    return self.reply({"task_id": manager.submit("extract", {
+                        "material_id": mid,
+                        "topic_id": str(payload.get("topic_id") or "").strip(),
+                        "bm_id": str(payload.get("bm_id") or "").strip(),
+                        "engine": str(payload.get("engine") or "auto").strip().lower(),
+                        "retry": bool(payload.get("retry", False)),
+                    })}, 202)
                 if route_path == "/api/collect/keywords":
                     queries = payload.get("keywords", settings["keywords"])
                     if not isinstance(queries, list) or not queries or len(queries) > 10 or any(not isinstance(x, str) or not x.strip() or len(x) > 60 for x in queries):
@@ -1299,8 +1318,13 @@ def serve(root, port=0, builder=None, workspace=None):
                     return self.reply({"task_id": manager.submit("analyze_topic", {"topic_id": tid, "builder": settings["builder"]})}, 202)
                 if route_path == "/api/topics/dissect-report":
                     tid = str(payload.get("id") or "").strip()
-                    if not tid or not store.get("topics", tid):
+                    tp_doc = store.get("topics", tid) if tid else None
+                    if not tp_doc:
                         raise ValueError("选题不存在")
+                    ref_id = (tp_doc.get("references") or [""])[0]
+                    ref_mat = store.get("materials", ref_id) if ref_id else None
+                    if not str((ref_mat or {}).get("source_content") or (ref_mat or {}).get("video_transcript") or "").strip():
+                        raise ValueError("请先完成逐字稿提取与校对，再运行口播与结构分析（已禁止无稿猜测）")
                     engines.resolve(settings["builder"])
                     return self.reply({"task_id": manager.submit("dissect_report", {
                         "topic_id": tid,

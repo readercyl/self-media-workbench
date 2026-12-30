@@ -15,6 +15,7 @@ import metrics
 import pipeline
 import prediction
 import providers
+import transcribe
 from library import atomic_json, extract_hashtags, now, original_title, read_json, share_url, source_id
 from store import Store, normalize_scopes
 
@@ -298,16 +299,158 @@ class Jobs:
         status = "partial" if counts["failed"] or counts["partial"] else "success"
         return {"status": status, "total": len(candidates), **counts, "tikhub_calls": settings["max_calls"] - remaining}
 
+    def _find_local_benchmark_for_material(self, store, mid, topic_id="", bm_id=""):
+        proj_dir = metrics.project_dir(self.root)
+        cache_dir = self.root / ".ai" / "dissect_cache"
+        bms = dissect.scan_local_benchmarks(proj_dir, cache_dir)
+        if not bms:
+            return None
+        cand_tids = {str(topic_id).strip()} if str(topic_id or "").strip() else set()
+        cand_bm_ids = {str(bm_id).strip()} if str(bm_id or "").strip() else set()
+        for tp in store.all("topics"):
+            if tp.get("id") in cand_tids or (mid and mid in (tp.get("references") or [])):
+                cand_tids.add(tp["id"])
+                if tp.get("bm_id"):
+                    cand_bm_ids.add(str(tp["bm_id"]))
+        for b in bms:
+            if not b.get("mp4_path") or not Path(b["mp4_path"]).is_file():
+                continue
+            if b["id"] in cand_bm_ids or (b.get("topic_id") and b["topic_id"] in cand_tids) or (mid and b.get("material_id") == mid):
+                return b
+        return None
+
     def extract(self, store, task):
-        mid = task["payload"]["material_id"]
+        pl = task["payload"]
+        mid = str(pl.get("material_id") or "").strip()
+        tid = str(pl.get("topic_id") or "").strip()
+        bm_id = str(pl.get("bm_id") or "").strip()
+        req_engine = str(pl.get("engine") or "auto").strip().lower()
+        retry = bool(pl.get("retry", False))
         m = store.get("materials", mid)
         if not m:
             raise ValueError("素材不存在")
-        self.progress(task, "正在调用 Get笔记 提取逐字稿")
-        result = providers.collect(store, m["url"], provider="auto", retry=bool(task["payload"].get("retry", False)), max_calls=0)
-        if not result.get("operation_success"):
-            raise ValueError("Get笔记提取失败：" + "；".join(result.get("issues") or ["请检查登录与链接状态"]))
-        return result
+
+        cfg = store.config()
+        builder = str(cfg.get("builder") or "none")
+        gpath = transcribe.paths.glossary_path(self.root)
+        local_bm = self._find_local_benchmark_for_material(store, mid, topic_id=tid, bm_id=bm_id)
+        w_info = transcribe.available(self.root, configured=str(cfg.get("whisper_model_path") or ""))
+
+        use_whisper = False
+        if req_engine == "whisper":
+            if not local_bm:
+                raise ValueError("尚未找到本地原片，请先下载原片或上传 MP4")
+            if not w_info["available"]:
+                raise ValueError(f"本地 Whisper 不可用：{w_info['reason']}")
+            use_whisper = True
+        elif req_engine == "auto" and local_bm and w_info["available"]:
+            use_whisper = True
+
+        warnings = []
+        if use_whisper:
+            self.progress(task, f"正在本地转写逐字稿（{w_info['model_name']}）…", 25)
+            asr = transcribe.transcribe_video(
+                Path(local_bm["mp4_path"]),
+                data_root=self.root,
+                configured=str(cfg.get("whisper_model_path") or ""),
+                glossary_file=gpath,
+            )
+            raw_segments = asr["segments"]
+            raw_text = asr["raw_text"]
+            source_engine = asr["engine"]
+            glossary_fixes = asr["glossary_fixes"]
+        else:
+            if req_engine != "getnote" and local_bm and not w_info["available"]:
+                warnings.append(f"本地 Whisper 不可用（{w_info['reason']}），已改用 Get笔记")
+            self.progress(task, "暂无本地原片，改用 Get笔记 提取逐字稿…", 25)
+            gn_res = providers.collect(store, m["url"], provider="auto", retry=retry, max_calls=0)
+            if not gn_res.get("operation_success"):
+                raise ValueError("Get笔记提取失败：" + "；".join(gn_res.get("issues") or ["请检查登录与链接状态"]))
+            m = store.get("materials", mid) or m
+            raw_text = str(m.get("source_content") or m.get("video_transcript") or "").strip()
+            if not raw_text:
+                raise ValueError("Get笔记未返回可用口播原文")
+            raw_segments = transcribe.split_oral_sentences(raw_text)
+            source_engine = "getnote"
+            glossary_fixes = 0
+
+        self.progress(task, "正在 AI 校对错别字与拆口语短句…", 65)
+        try:
+            proof = transcribe.proofread_and_segment(
+                raw_segments,
+                builder=builder,
+                title=original_title(m) or m.get("title") or "",
+                content=str(m.get("content") or m.get("description") or ""),
+                hashtags=list(m.get("hashtags") or []),
+                glossary_file=gpath,
+                data_root=self.root,
+                source_engine=source_engine,
+            )
+            if proof.get("ai_proofread"):
+                self.record_service("ai:connection", {
+                    "status": "success",
+                    "provider": engines.availability(builder).get("provider") or builder,
+                    "label": proof.get("provider") or builder,
+                    "message": "逐字稿校对与分段完成",
+                    "checked_at": now(),
+                })
+        except Exception as e:
+            err_msg = engines.safe_error(str(e))
+            warnings.append(f"AI 校对未完成（{err_msg}），已保留基础分句与术语表纠错")
+            fallback_txt = "\n".join(str(s.get("text") or "").strip() for s in raw_segments if str(s.get("text") or "").strip())
+            proof = {
+                "text": fallback_txt,
+                "segments": [
+                    {
+                        "start": s.get("start"),
+                        "end": s.get("end"),
+                        "text": str(s.get("text") or "").strip(),
+                        "uncertain": False,
+                    }
+                    for s in raw_segments
+                ],
+                "corrections": [],
+                "uncertainties": [],
+                "status": "术语表已纠错（AI校对失败）",
+                "provider": "",
+                "ai_proofread": False,
+            }
+
+        def _save_transcript(items):
+            for idx, cur in enumerate(items):
+                if cur.get("id") == mid:
+                    nxt = dict(cur)
+                    nxt["source_content"] = proof["text"]
+                    nxt["source_content_kind"] = "本地 Whisper 转写+校对" if use_whisper else "Get笔记提取+校对"
+                    nxt["transcript_raw"] = raw_text
+                    nxt["transcript_segments"] = proof["segments"]
+                    nxt["transcript_corrections"] = proof["corrections"]
+                    nxt["transcript_uncertainties"] = proof["uncertainties"]
+                    nxt["transcript_engine"] = source_engine
+                    nxt["transcript_status"] = proof["status"]
+                    nxt["transcript_glossary_fixes"] = glossary_fixes
+                    nxt["transcript_provider"] = proof.get("provider") or ""
+                    nxt["transcript_proofread_at"] = now()
+                    nxt["extraction_status"] = "已完成转写与校对" if proof.get("ai_proofread") else "已转写（待复听）"
+                    nxt["updated_at"] = now()
+                    items[idx] = nxt
+                    return items, nxt
+            raise ValueError("素材不存在")
+
+        saved_doc = store.mutate("materials", _save_transcript)
+        self.progress(task, "逐字稿提取与校对完成", 100)
+        return {
+            "status": "success",
+            "id": mid,
+            "engine": source_engine,
+            "segments_count": len(proof["segments"]),
+            "corrections_count": len(proof["corrections"]),
+            "uncertainties_count": len(proof["uncertainties"]),
+            "transcript_status": proof["status"],
+            "ai_proofread": bool(proof.get("ai_proofread")),
+            "warnings": warnings,
+            "material_id": saved_doc["id"],
+        }
 
     def generate(self, store, task):
         payload = task["payload"]
@@ -559,6 +702,15 @@ class Jobs:
             proj_dir, cache_dir, topic=topic, material=material, episode_dir=episode_dir, force=bool(pl.get("force", False)),
         )
         bm = res["benchmark"]
+        if bm and bm.get("mp4_path") and (bool(pl.get("force", False)) or not bm.get("dissected")):
+            self.progress(task, "正在切前 3 秒钩子与三联帧…", 72)
+            try:
+                dissect.dissect_benchmark(proj_dir, cache_dir, bm["id"])
+                fresh = dissect.scan_local_benchmarks(proj_dir, cache_dir)
+                bm = next((x for x in fresh if x["id"] == bm["id"]), bm)
+                res["benchmark"] = bm
+            except Exception as e:
+                res.setdefault("warnings", []).append(f"自动切 3 秒帧未完成（{e}）")
         def _advance_topic(items):
             for idx, cur in enumerate(items):
                 if cur.get("id") == tid:
@@ -572,7 +724,7 @@ class Jobs:
                     return items, nxt
             return items, None
         store.mutate("topics", _advance_topic)
-        self.progress(task, "原视频与封面已就绪", 100)
+        self.progress(task, "原视频与前 3 秒钩子已就绪", 100)
         return res
 
     def analyze_topic(self, store, task):
@@ -676,6 +828,14 @@ class Jobs:
         transcript = ""
         if m0:
             transcript = str(m0.get("source_content") or m0.get("video_transcript") or "").strip()
+        if not transcript:
+            raise ValueError("请先完成逐字稿提取与校对，再运行口播与结构分析（已禁止无稿猜测）")
+        ts_segs = m0.get("transcript_segments") if m0 else None
+        transcript_for_ai = (
+            transcribe.format_timestamped_text(ts_segs)
+            if isinstance(ts_segs, list) and ts_segs
+            else transcript
+        )
         ctx = {
             "选题标题": topic.get("title") or "",
             "既有选题分析": topic.get("analysis") or {},
@@ -697,16 +857,18 @@ class Jobs:
                 "正文": (m0 or {}).get("content") or "",
                 "话题": (m0 or {}).get("hashtags") or [],
             },
-            "已提取逐字稿": transcript[:8000] if transcript else "【尚未提取逐字稿】",
+            "已校对逐字稿": transcript_for_ai[:10000],
         }
         prompt = (
-            "你是自媒体工作台的爆款拆解总编。在起号阶段优先复刻爆款（封面、标题、前3秒钩子三要素尽量保持一致，先出爆款涨粉）。\n"
-            "请把已有资料提炼成一张清晰、可直接拿去出《策划方案》的结构化复刻拆解卡：\n"
-            "1. hook_quote：原版前 3 秒开头原话/钩子（若有逐字稿，优先摘录开头前两句原文；若尚未提取逐字稿，必须明确注明「尚未提取逐字稿，仅从标题/正文推断开头方向」，严禁虚构逐字原话）；\n"
-            "2. structure_segments：全片 3—5 段结构骨架（每段填 span 如 0-3s/3-35s/结尾、part 段落作用、detail 这一段干了什么）；\n"
-            "3. replication_anchors：严格对齐三要素复刻建议：cover（封面视觉与文案复刻点）、title（标题关键词保留与错位改法）、hook_3s（前 3 秒画面与开头怎么落地）；\n"
-            "4. pitfalls：2—4 条避坑要点（如避提 GPT/Gemini、避开泛职场稀释、横版原片转竖屏如何处理等）；\n"
-            "5. script_notes：给下一步撰写《策划方案.md》和《口播稿.md》的简明执行备忘。\n"
+            "你是短视频口播拆解编辑。现在已拿到核对分段后的真实口播逐字稿，请严格基于逐字稿原文做实用拆解（严禁编造逐字稿里没说的内容）。\n"
+            "输出字段要求：\n"
+            "1. hook_quote：原片前 3–5 秒的实际口播原话（直接摘录逐字稿开头，不要改写）；\n"
+            "2. hook_type：4–8 字短标签概括开头套路（如「痛点设问」「反常识转折」「结果前置」「直接给干货」）；\n"
+            "3. structure_segments：按逐字稿真实内容拆 3—6 段骨架（有时间戳必须对齐真实秒数，如 0-5s、5-55s、55-85s、85-95s；part 写段落作用；detail 用大白话写清这段具体说了什么，不要漏掉第二条指令或关键转折）；\n"
+            "4. copyable_lines：摘录原片中可直接拿来参考/改写的提示词指令、金句或核心句原文（1—6 条，原样引用）；\n"
+            "5. replication_anchors：简洁填 cover（封面参考点）、title（标题保留词/改法）、hook_3s（前 3 秒怎么拍怎么开口），每项控制在 1—2 句干货，不写废话套话；\n"
+            "6. pitfalls：逐条检查合规与避坑点（例如原稿出现 GPT/Gemini/Codex/Claude 等敏感词、含「评论区留言/私信/进群」等站外导流风险、画幅或节奏问题；没有就给 1 条最关键的改拍注意点）；\n"
+            "7. script_notes：给下一步 A 轨改稿的一句话实用备忘（比如哪些句子太书面/哪些信息要前移）。\n"
             "不调用工具或联网。\n\n"
             "<input_data>\n" + json.dumps(ctx, ensure_ascii=False) + "\n</input_data>"
         )
@@ -714,22 +876,25 @@ class Jobs:
         info = engines.availability(builder)
         prov = info.get("provider") or builder
         lbl = info.get("label") or "CodeBuddy CLI"
-        self.progress(task, f"正在调用 {lbl} 生成结构化复刻卡…", 45)
+        self.progress(task, f"正在调用 {lbl} 分析口播与结构…", 45)
         with tempfile.TemporaryDirectory(prefix="ai-media-dissect-") as tmpdir:
             res = engines.run(builder, prompt, engines.DISSECT_REPORT_SCHEMA, Path(tmpdir), timeout=150)
         report = {
             "hook_quote": str(res.get("hook_quote") or "").strip(),
-            "structure_segments": [s for s in (res.get("structure_segments") or []) if isinstance(s, dict)][:6],
+            "hook_type": str(res.get("hook_type") or "").strip()[:24],
+            "structure_segments": [s for s in (res.get("structure_segments") or []) if isinstance(s, dict)][:8],
+            "copyable_lines": [str(x).strip() for x in (res.get("copyable_lines") or []) if str(x).strip()][:8],
             "replication_anchors": res.get("replication_anchors") if isinstance(res.get("replication_anchors"), dict) else {},
             "pitfalls": [str(x).strip() for x in (res.get("pitfalls") or []) if str(x).strip()][:6],
             "script_notes": str(res.get("script_notes") or "").strip(),
-            "has_transcript": bool(transcript),
+            "has_transcript": True,
+            "transcript_engine": str((m0 or {}).get("transcript_engine") or ""),
             "provider": lbl,
             "generated_at": dissect.time_iso(),
         }
         store.decide(tid, {"dissect_report": report})
-        self.record_service("ai:connection", {"status": "success", "provider": prov, "label": lbl, "message": "结构化复刻卡生成完成", "checked_at": now()})
-        self.progress(task, "结构化复刻卡生成完成", 100)
+        self.record_service("ai:connection", {"status": "success", "provider": prov, "label": lbl, "message": "口播与结构分析完成", "checked_at": now()})
+        self.progress(task, "口播与结构分析完成", 100)
         return {"topic_id": tid, "dissect_report": report}
 
     def _read_voice_guide(self):

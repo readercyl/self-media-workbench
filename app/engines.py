@@ -269,11 +269,59 @@ TOPIC_ANALYSIS_SCHEMA = {
     "required": ["topic_essence", "fit_verdict", "fit_reason", "audience_risk", "angles", "watch_focus", "summary"],
 }
 
+TRANSCRIPT_PROOFREAD_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "segments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "start": {"type": ["number", "null"]},
+                    "end": {"type": ["number", "null"]},
+                    "text": {"type": "string"},
+                },
+                "required": ["start", "end", "text"],
+            },
+        },
+        "corrections": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "wrong": {"type": "string"},
+                    "right": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["wrong", "right", "reason"],
+            },
+        },
+        "uncertainties": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "sec": {"type": ["number", "null"]},
+                    "text": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["sec", "text", "reason"],
+            },
+        },
+    },
+    "required": ["segments", "corrections", "uncertainties"],
+}
+
 DISSECT_REPORT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
         "hook_quote": {"type": "string"},
+        "hook_type": {"type": "string"},
         "structure_segments": {
             "type": "array",
             "items": {
@@ -287,6 +335,7 @@ DISSECT_REPORT_SCHEMA = {
                 "required": ["span", "part", "detail"],
             },
         },
+        "copyable_lines": {"type": "array", "items": {"type": "string"}},
         "replication_anchors": {
             "type": "object",
             "additionalProperties": False,
@@ -300,7 +349,7 @@ DISSECT_REPORT_SCHEMA = {
         "pitfalls": {"type": "array", "items": {"type": "string"}},
         "script_notes": {"type": "string"},
     },
-    "required": ["hook_quote", "structure_segments", "replication_anchors", "pitfalls", "script_notes"],
+    "required": ["hook_quote", "hook_type", "structure_segments", "copyable_lines", "replication_anchors", "pitfalls", "script_notes"],
 }
 
 COCREATE_QUESTIONS_SCHEMA = {
