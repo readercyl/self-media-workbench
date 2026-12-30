@@ -8,21 +8,6 @@ const safeEnc = s => {
     : txt.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|([^\uD800-\uDBFF])[\uDC00-\uDFFF]|^[\uDC00-\uDFFF]/g, '$1');
   return encodeURIComponent(clean);
 };
-const cleanXhsKwPart = s => String(s ?? '')
-  .replace(/#[^\s#]+/g, ' ')
-  .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}【】\[\]🔥✨❗️‼️❓❗💡🎬🍟🥹👍🔘🎀｜|]/gu, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-const xhsSearchUrl = (title, author) => {
-  const rawTitle = String(title ?? '').replace(/#[^\s#]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const cleanTitle = cleanXhsKwPart(title) || rawTitle;
-  const rawAuthor = String(author ?? '').trim();
-  const cleanAuthor = cleanXhsKwPart(author) || rawAuthor;
-  const kw = [cutStr(cleanTitle, 20), cleanAuthor].filter(Boolean).join(' ').trim();
-  return kw
-    ? `https://www.xiaohongshu.com/search_result?keyword=${safeEnc(kw)}&source=web_explore_feed`
-    : 'https://www.xiaohongshu.com/explore';
-};
 const itemPlatformId = item => {
   const raw = String(item?.platform ?? '').trim().toLowerCase();
   if (raw === 'douyin' || raw === '抖音' || raw === 'dy') return 'douyin';
@@ -42,15 +27,6 @@ const itemPlatformMeta = item => {
 const renderPlatformPill = (item, extraCls = '') => {
   const meta = itemPlatformMeta(item);
   return `<span class="plat-pill ${meta.cls}${extraCls ? ` ${extraCls}` : ''}" title="来源平台：${meta.label}">${meta.label}</span>`;
-};
-const platformSearchUrl = (item, title, author) => {
-  if (itemPlatformId(item) === 'douyin') {
-    const cleanTitle = cleanXhsKwPart(title) || String(title ?? '').trim();
-    const cleanAuthor = cleanXhsKwPart(author) || String(author ?? '').trim();
-    const kw = [cutStr(cleanTitle, 20), cleanAuthor].filter(Boolean).join(' ').trim();
-    return kw ? `https://www.douyin.com/search/${safeEnc(kw)}` : 'https://www.douyin.com/';
-  }
-  return xhsSearchUrl(title, author);
 };
 const isHttpUrl = u => {
   const s = String(u ?? '').trim();
@@ -595,9 +571,6 @@ let serverLastCheck = '';
 let lastDataRevision = '';
 let aiTesting = false;
 let metricsRefreshing = false;
-const XHS_SEARCH_COOLDOWN_MS = 3000;
-let xhsSearchWin = null;
-let lastXhsSearchAt = 0;
 let briefingRunning = false;
 let seenBriefingId = localStorage.getItem('qc_seen_briefing_id') || '';
 
@@ -3102,8 +3075,6 @@ function renderMaterialMainCell(m, { extraMetaHtml = '' } = {}) {
   const dur = materialDurText(m);
   const canPlay = Boolean(materialVideoCandidates(m).urls.length);
   const pubDate = String(m.published_at || '').slice(0, 10) || '—';
-  const searchHref = platformSearchUrl(m, m.title, m.author);
-  const isDy = itemPlatformId(m) === 'douyin';
   return `<td>
     <div class="mt-main">
       ${renderCoverBox(m.cover_url, 'mt-thumb', m.title)}
@@ -3115,7 +3086,6 @@ function renderMaterialMainCell(m, { extraMetaHtml = '' } = {}) {
           ${dur ? `<span class="mt-dur-pill" title="视频时长">${h(dur)}</span>` : ''}
           <button type="button" class="mt-op-pill is-play" data-play-material="${h(m.id)}" ${canPlay ? '' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看"'}>▶ 看视频</button>
           <button type="button" class="mt-op-pill copy-ico-btn" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI（AI 可自查全部字段并下载原片）" aria-label="复制对标编号">${ICO_COPY}<span>复制</span></button>
-          <a class="mt-op-pill xhs-search-link" href="${h(searchHref)}" ${isDy ? 'target="_blank" rel="noopener noreferrer"' : 'data-xhs-search="1" target="qc_xhs_search"'} title="建议优先点「原帖 ↗」">${isDy ? '搜索' : '直搜'}</a>
         </div>
         <div class="mt-meta-line">
           ${renderScopeBadges(m, 'data-mat-scope', m.id)}
@@ -3155,7 +3125,7 @@ function renderMaterialStatBox(m) {
   </td>`;
 }
 
-function renderMaterialCardShell(m, profileMaps, { dateText, footHtml }) {
+function renderMaterialCardShell(m, profileMaps, { footHtml }) {
   const dur = materialDurText(m);
   const refOverlay = `<div class="xhs-badges">${renderPlatformPill(m, 'xhs-badge')}${m.ref_code ? renderRefCodePill(m.ref_code, 'xhs-badge ref-badge') : ''}</div>`;
   const durBadge = dur ? `<span class="xhs-dur-badge" title="视频时长">${h(dur)}</span>` : '';
@@ -3163,13 +3133,13 @@ function renderMaterialCardShell(m, profileMaps, { dateText, footHtml }) {
   const platLbl = itemPlatformMeta(m).label;
   const cardAuthor = aUrl
     ? `<a class="xhs-author-link" href="${h(aUrl)}" target="_blank" rel="noopener noreferrer" title="${h(`${m.author || '作者'} · 打开${platLbl}主页 ↗`)}">${h(m.author || '—')} ↗</a>`
-    : `<span title="暂无含 token 主页链接（防风控已禁用裸链直跳，建议点原帖进主页）">${h(m.author || '—')}</span>`;
+    : `<span class="xhs-author-text" title="暂无含 token 主页链接（防风控已禁用裸链直跳，建议点原帖进主页）">${h(m.author || '—')}</span>`;
   return `<article class="xhs-card">
     ${renderCoverBox(m.cover_url, 'xhs-cover', m.title, refOverlay + durBadge)}
     <div class="xhs-body">
-      <div class="xhs-title">${h(m.title || '无标题')}</div>
-      <div class="xhs-meta">${cardAuthor}<span class="xhs-meta-right">${isHttpUrl(m.url) ? `<a class="xhs-orig-link" href="${h(isHttpUrl(m.url))}" target="_blank" rel="noopener noreferrer">原帖 ↗</a>` : ''}<span>${h(dateText)}</span></span></div>
-      <div class="xhs-stats"><span>赞 ${compact(m.metrics?.likes)}</span><span>藏 ${compact(m.metrics?.saves)}</span><span>评 ${compact(m.metrics?.comments)}</span>${shareValOf(m) != null ? `<span>分享 ${compact(shareValOf(m))}</span>` : ''}<span style="margin-left:auto;display:inline-flex;gap:4px">${renderScopeBadges(m, 'data-mat-scope', m.id)}</span></div>
+      <div class="xhs-title" title="${h(m.title || '无标题')}">${h(m.title || '无标题')}</div>
+      <div class="xhs-meta">${cardAuthor}${isHttpUrl(m.url) ? `<a class="xhs-orig-link" href="${h(isHttpUrl(m.url))}" target="_blank" rel="noopener noreferrer">原帖 ↗</a>` : ''}</div>
+      <div class="xhs-stats"><span>赞 ${compact(m.metrics?.likes)}</span><span>藏 ${compact(m.metrics?.saves)}</span></div>
       <div class="xhs-foot">${footHtml}</div>
     </div>
   </article>`;
@@ -3279,7 +3249,7 @@ function buildMaterialStageMap() {
         rank: 1,
         key: 'in_topic',
         label: '✓ 已入选题库',
-        shortLabel: '已入选题库',
+        shortLabel: '已入选',
         cls: 'is-topic',
         tip: '已加入选题库（尚未排期）；再次点击可移出',
       };
@@ -3352,19 +3322,13 @@ function renderGalleryPagerAndBody() {
       </section>`
     : `<div class="xhs-grid">
         ${shown.map(m => {
-          const inStudy = Boolean(m.for_study);
           const canPlay = Boolean(materialVideoCandidates(m).urls.length);
           const footHtml = `
-            <button type="button" class="is-play" data-play-material="${h(m.id)}" ${canPlay ? '' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看"'}>▶ 视频</button>
-            ${renderMaterialStageBtn(m.id, stageMap, { compact: true })}
-            <button class="${inStudy ? 'is-study' : 'is-learn-btn'}" data-toggle-study="${h(m.id)}" title="${inStudy ? '再次点击移出学习素材' : '不加入选题，加入「学习素材」学习内容'}">${inStudy ? '✓ 已入学习' : '+ 加入学习'}</button>
-            <a class="xhs-search-link" href="${h(xhsSearchUrl(m.title, m.author))}" data-xhs-search="1" target="qc_xhs_search" title="建议优先点「原帖 ↗」；直搜固定复用同一标签页并设 3 秒冷却">直搜</a>
-            <button type="button" class="copy-ico-btn" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI（AI 可自查全部字段并下载原片）" aria-label="复制对标编号">${ICO_COPY}</button>
-            <button class="del-btn" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}">删除</button>`;
-          return renderMaterialCardShell(m, profileMaps, {
-            dateText: radarSort === 'collected_desc' ? collectLabel(m) : String(m.published_at || '').slice(0, 10),
-            footHtml,
-          });
+            <button type="button" class="is-play is-ico" data-play-material="${h(m.id)}" ${canPlay ? 'title="看视频" aria-label="看视频"' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看" aria-label="暂无视频直链"'}>▶</button>
+            ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题' })}
+            <button type="button" class="copy-ico-btn is-ico" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI" aria-label="复制对标编号">${ICO_COPY}</button>
+            <button type="button" class="del-btn is-ico" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}" title="删除" aria-label="删除">×</button>`;
+          return renderMaterialCardShell(m, profileMaps, { footHtml });
         }).join('')}
       </div>`;
 
@@ -3516,15 +3480,11 @@ function renderBenchmarks() {
             ${shown.map(m => {
               const canPlay = Boolean(materialVideoCandidates(m).urls.length);
               const footHtml = `
-                <button type="button" class="is-play" data-play-material="${h(m.id)}" ${canPlay ? '' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看"'}>▶ 视频</button>
-                <button type="button" class="is-learn-btn" data-open-study-content="${h(m.id)}" title="查看笔记正文与语音逐字稿">📄 内容</button>
+                <button type="button" class="is-play is-ico" data-play-material="${h(m.id)}" ${canPlay ? 'title="看视频" aria-label="看视频"' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看" aria-label="暂无视频直链"'}>▶</button>
+                <button type="button" class="is-learn-btn" data-open-study-content="${h(m.id)}" title="查看笔记正文与语音逐字稿">内容</button>
                 ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题', addTip: '转为选题并加入选题库' })}
-                <button type="button" class="copy-ico-btn" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI" aria-label="复制对标编号">${ICO_COPY}</button>
-                <button class="is-study" data-toggle-study="${h(m.id)}" title="移出学习素材">移出</button>`;
-              return renderMaterialCardShell(m, profileMaps, {
-                dateText: studySort === 'published_desc' ? String(m.published_at || '').slice(0, 10) : (String(m.study_added_at || '').slice(5, 10) ? `学习 ${String(m.study_added_at).slice(5, 10)}` : collectLabel(m)),
-                footHtml,
-              });
+                <button type="button" class="is-study is-ico" data-toggle-study="${h(m.id)}" title="移出学习素材" aria-label="移出学习素材">×</button>`;
+              return renderMaterialCardShell(m, profileMaps, { footHtml });
             }).join('')}
           </div>`;
 
@@ -3748,7 +3708,6 @@ function renderBenchmarks() {
                   ? `<span class="work-t" title="${h(w0.title)}">代表作：${h(w0.title)}</span>`
                   : `<span class="card-note">${c.captured_at ? `采集于 ${h(String(c.captured_at).slice(0, 16).replace('T', ' '))}` : h(c.group || '对标账号')}</span>`}
                 <div class="mt-actions">
-                  ${w0 ? `<a class="xhs-search-link" href="${h(platformSearchUrl(c, w0.title, c.name))}" ${itemPlatformId(c) === 'douyin' ? 'target="_blank" rel="noopener noreferrer"' : 'data-xhs-search="1" target="qc_xhs_search"'} title="建议优先点代表作">${itemPlatformId(c) === 'douyin' ? '搜索' : '直搜'}</a>` : ''}
                   ${isHttpUrl(c.pgy_url) ? `<a class="pgy-link" href="${h(isHttpUrl(c.pgy_url))}" target="_blank" rel="noopener noreferrer">蒲公英 ↗</a>` : ''}
                   ${profBtnHtml}
                   <button type="button" class="copy-ico-btn" data-copy-creator="${h(c.id)}" title="复制账号编号与名称发给 AI（AI 可自查博主档案与代表作）" aria-label="复制账号编号">${ICO_COPY}</button>
@@ -4729,7 +4688,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
     </div>`;
   }
   if (curView === 'card') {
-    return `<div class="xhs-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+    return `<div class="xhs-grid">
       ${shown.map(x => {
         const t = x.topic;
         const m = x.m0 || {};
@@ -4876,7 +4835,6 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                     ${dur ? `<span class="mt-dur-pill" title="视频时长">${h(dur)}</span>` : ''}
                     <button type="button" class="mt-op-pill is-play" ${m.id ? `data-play-material="${h(m.id)}"` : ''} ${canPlay ? '' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看"'}>▶ 看视频</button>
                     <button type="button" class="mt-op-pill copy-ico-btn" ${m.id ? `data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI（AI 可自查全部字段并下载原片）"` : `data-copy="${h(titleText)}" title="复制选题标题"`} aria-label="复制对标编号">${ICO_COPY}<span>复制</span></button>
-                    ${(m.title || t.title || m.author) ? `<a class="mt-op-pill xhs-search-link" href="${h(xhsSearchUrl(m.title || t.title, m.author))}" data-xhs-search="1" target="qc_xhs_search" title="建议优先点「原帖 ↗」；直搜固定复用同一标签页并设 3 秒冷却">直搜</a>` : ''}
                   </div>
                   <div class="mt-meta-line">
                     ${m.id ? renderScopeBadges(m, 'data-mat-scope', m.id) : ''}
@@ -9007,36 +8965,6 @@ document.addEventListener('click', async e => {
       topicSub = ctx?.isDoneOrApproved ? 'compare' : 'library';
     }
     return switchTab('topics');
-  }
-  const xhsSearchLink = e.target.closest('a[data-xhs-search]');
-  if (xhsSearchLink) {
-    e.preventDefault();
-    const waitMs = XHS_SEARCH_COOLDOWN_MS - (Date.now() - lastXhsSearchAt);
-    if (waitMs > 0) {
-      const sec = Math.max(1, Math.ceil(waitMs / 1000));
-      toast(`防风控冷却中（${sec} 秒后再搜）；已有链接建议优先点「原帖 ↗」`, 2600);
-      return;
-    }
-    const targetUrl = xhsSearchLink.getAttribute('href');
-    if (!targetUrl || targetUrl === '#') return;
-    lastXhsSearchAt = Date.now();
-    let reused = false;
-    if (xhsSearchWin && !xhsSearchWin.closed) {
-      try {
-        xhsSearchWin.location.href = targetUrl;
-        xhsSearchWin.focus();
-        reused = true;
-      } catch {}
-    }
-    if (!reused) {
-      const win = window.open(targetUrl, 'qc_xhs_search');
-      if (win) {
-        try { win.opener = null; } catch {}
-        try { win.focus(); } catch {}
-        xhsSearchWin = win;
-      }
-    }
-    return;
   }
   const ccDel = e.target.closest('[data-cc-del-session]');
   const ccPick = !ccDel ? e.target.closest('[data-cc-pick-session]') : null;
