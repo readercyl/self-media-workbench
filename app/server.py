@@ -848,6 +848,26 @@ def serve(root, port=0, builder=None, workspace=None):
                     if bm_id:
                         patch["need_dissect"] = True
                     return self.reply(store.decide(tid, patch))
+                if route_path == "/api/dissect/delete":
+                    tid = str(payload.get("topic_id") or "").strip()
+                    bm_id = str(payload.get("bm_id") or "").strip()
+                    del_proj = bool(payload.get("delete_project_file", False))
+                    tp = store.get("topics", tid) if tid else None
+                    if not bm_id and tp:
+                        bm_id = str(tp.get("bm_id") or "").strip()
+                    res = dissect.delete_benchmark_media(
+                        proj_dir, dissect_cache_dir,
+                        topic_id=tid, bm_id=bm_id,
+                        delete_project_file=del_proj,
+                    )
+                    if tp:
+                        patch = {"need_dissect": False, "dissect_report": None}
+                        if not res.get("in_project") or res.get("deleted_project_file"):
+                            patch["bm_id"] = ""
+                        if not tp.get("episode_id") and tp.get("decision") == "dissecting":
+                            patch["decision"] = "pending"
+                        store.decide(tid, patch)
+                    return self.reply(res)
                 if route_path == "/api/brief":
                     return self.reply(sponsor.analyze_brief(payload.get("brief", "")))
                 if route_path == "/api/report":

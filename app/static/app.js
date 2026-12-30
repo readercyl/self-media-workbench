@@ -5792,6 +5792,10 @@ function renderDissectDesk(subNav, dissectCtxs) {
           const hasCut = Boolean(bm?.dissected && bm?.meta?.frames?.length);
           const hasTr = Boolean(m.source_content || m.video_transcript);
           const hasRep = Boolean(t.dissect_report);
+          const ep = x.matchedEp;
+          const epIsPublished = ep?.stage === 'published' || bm?.stage === '已发布';
+          const epIsActive = Boolean((ep && !epIsPublished) || bm?.stage === '生产中');
+          const epTagTxt = ep?.video_id || (bm?.episode && bm.episode !== '选题待立项' ? bm.episode.split('-')[0] : '');
           const isAct = selCtx?.topic.id === t.id;
           return `<button type="button" class="bm-btn${isAct ? ' active' : ''}" data-select-topic="${h(t.id)}">
             ${m.cover_url || bm?.cover_url ? `<img src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
@@ -5799,6 +5803,8 @@ function renderDissectDesk(subNav, dissectCtxs) {
               <div class="bm-name">${h(t.title || m.title || '未命名')}</div>
               <div class="bm-meta">${h(m.author || '待补充作者')}</div>
               <div class="dissect-queue-badges">
+                ${epIsPublished ? `<span class="tag tag-xs green">已使用${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
+                ${epIsActive ? `<span class="tag tag-xs blue">使用中${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
                 ${hasVid ? '<span class="tag tag-xs green">有原片</span>' : '<span class="tag tag-xs">待下原片</span>'}
                 ${hasCut ? '<span class="tag tag-xs blue">已切3s</span>' : ''}
                 ${hasTr ? '<span class="tag tag-xs green">有逐字稿</span>' : ''}
@@ -5845,6 +5851,10 @@ function renderDissectDesk(subNav, dissectCtxs) {
   const busyDl = Boolean(t && downloadingTopicId === t.id);
   const busyTr = Boolean(m.id && extractingMatId === m.id);
   const busyRep = Boolean(t && reportingTopicId === t.id);
+  const ep = selCtx?.matchedEp || null;
+  const isInProject = Boolean(ep || bm?.scope === 'episode');
+  const epIsPublished = ep?.stage === 'published' || bm?.stage === '已发布';
+  const epLabel = ep?.video_id || (bm?.episode && bm.episode !== '选题待立项' ? bm.episode : '');
   const unlinkedOpts = allBms.filter(b => b.scope === 'topic' && (!t || b.id !== t.bm_id));
 
   const mainCol = `<div class="dissect-main">
@@ -5855,6 +5865,7 @@ function renderDissectDesk(subNav, dissectCtxs) {
           <div class="dissect-head-text">
             <h3 class="dissect-head-title">${h(t?.title || bm?.title || m.title || '未命名视频')}</h3>
             <div class="dissect-meta-row">
+              ${isInProject ? `<span class="tag tag-xs ${epIsPublished ? 'green' : 'blue'}">${epIsPublished ? '已使用' : '使用中'}${epLabel ? ` · ${h(epLabel)}` : ''}</span>` : ''}
               ${m.id ? renderPlatformPill(m) : ''}
               ${m.ref_code ? renderRefCodePill(m.ref_code) : ''}
               <span>${h(m.author || bm?.author || '—')}</span>
@@ -5866,15 +5877,19 @@ function renderDissectDesk(subNav, dissectCtxs) {
             ${t ? renderTopicKwPill(t) : ''}
           </div>
         </div>
-        ${t ? `<div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${selCtx?.matchedEp ? '改任务' : '→ 建任务'}</button>
-          <button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="清掉拆解队列标记并退回选题库">退回选题库</button>
-        </div>` : ''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${t ? `<button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务'}</button>` : ''}
+          ${t ? (isInProject
+            ? `<button type="button" class="btn btn-sm" data-dissect-dequeue="${h(t.id)}" title="只移出拆解队列，不动项目文件夹里的原片">移出队列</button>`
+            : `<button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="退回选题库并清理本地下载的视频、封面与拆解缓存">退回选题库</button>`) : ''}
+          <button type="button" class="btn btn-sm del-btn" data-dissect-delete="1" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-in-project="${isInProject ? '1' : '0'}" data-ep-label="${h(epLabel)}" data-bm-ep="${h(bm?.episode || '')}" data-title="${h(t?.title || bm?.title || m.title || '该素材')}" title="${isInProject ? '删除项目夹内的对标原片与缓存（会二次确认）' : '删除本地视频、封面与拆解缓存'}">删除</button>
+        </div>
       </div>
       <div class="dissect-actions">
         <button type="button" class="btn btn-dark btn-sm" ${hasVid ? `data-run-dissect="${h(bm.id)}" data-topic-id="${h(t?.id || '')}"` : 'disabled title="请先下载原片或上传本地 MP4"'} ${busyCut ? 'disabled' : ''}>${busyCut ? '⏳ 切片中…' : '⚡ 切前3秒+三帧'}</button>
-        ${t && m.id ? `<button type="button" class="btn btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : (hasVid ? '↻ 重下原片' : '📥 下载原片')}</button>` : ''}
-        <label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>
+        ${hasVid
+          ? '<span class="tag green">✓ 有原片</span>'
+          : `${t && m.id ? `<button type="button" class="btn btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : '📥 下载原片'}</button>` : ''}<label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>`}
         ${m.id ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" ${busyTr ? 'disabled' : ''}>${busyTr ? '⏳ 提取中…' : (transcript ? '↻ 重提逐字稿' : '🎙️ 提取逐字稿（0扣费）')}</button>` : ''}
         ${t ? `<button type="button" class="btn btn-sm" data-run-dissect-report="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${busyRep ? 'disabled' : ''}>${busyRep ? '⏳ 生成中…' : (rep ? '↻ 重生复刻卡' : '✨ 生成复刻卡')}</button>` : ''}
         ${t ? `<button type="button" class="btn btn-sm" data-action="copy-agent-brief" data-topic-id="${h(t.id)}">📋 复制拆解包</button>` : ''}
@@ -9857,12 +9872,53 @@ document.addEventListener('click', async e => {
       }
       return;
     }
+    if (btn.dataset.dissectDequeue) {
+      const tid = btn.dataset.dissectDequeue;
+      await post('/api/topics/update', { id: tid, patch: { need_dissect: false } });
+      if (activeTopicId === tid) activeTopicId = '';
+      await loadState();
+      return toast('已移出拆解队列（项目原片已保留）');
+    }
+    if (btn.dataset.dissectDelete) {
+      const tid = btn.dataset.topicId || '';
+      const bmId = btn.dataset.bmId || '';
+      const inProj = btn.dataset.inProject === '1';
+      const epLbl = btn.dataset.epLabel || btn.dataset.bmEp || '对应视频任务';
+      const title = btn.dataset.title || '该素材';
+      const ok = await showConfirm(inProj ? {
+        title: '该素材已在项目文件夹中',
+        message: `「${title}」已被「${epLbl}」使用${btn.dataset.bmEp ? `（${btn.dataset.bmEp}/对标原片/）` : ''}。正常情况下不建议删除；删除后会永久清理该项目文件夹里的对标原片与拆解缓存，确定仍要删除吗？`,
+        confirmText: '仍要删除',
+        danger: true,
+      } : {
+        title: '删除本地拆解与原片',
+        message: `确定删除「${title}」已下载的本地视频、封面和拆解缓存，并移出拆解队列？（不影响对标库原帖记录）`,
+        confirmText: '确认删除',
+        danger: true,
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const res = await post('/api/dissect/delete', {
+          topic_id: tid,
+          bm_id: bmId,
+          delete_project_file: inProj,
+        });
+        if (activeTopicId === tid) activeTopicId = '';
+        if (activeBmId === bmId) activeBmId = '';
+        await loadState();
+        const cnt = (res?.removed_files || []).length;
+        return toast(cnt ? `已清理 ${cnt} 个本地文件并移出拆解队列` : '已移出拆解队列');
+      } finally {
+        btn.disabled = false;
+      }
+    }
     if (btn.dataset.returnLibrary) {
       const tid = btn.dataset.returnLibrary;
       await post('/api/topics/update', { id: tid, patch: { decision: 'pending', need_dissect: false } });
       if (activeTopicId === tid) activeTopicId = '';
       await loadState();
-      return toast('已退回「选题库」');
+      return toast('已退回「选题库」并清理临时本地视频与拆解缓存');
     }
     if (btn.dataset.cmpPlayMy) {
       return openCompareMyVideo(btn.dataset.cmpPlayMy);

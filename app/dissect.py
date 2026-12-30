@@ -842,6 +842,104 @@ def cleanup_topic_benchmark_cache(cache_dir: Path, topic_id: str = "", bm_id: st
     return {"removed_files": removed_files, "cleaned_keys": sorted(keys_to_clean)}
 
 
+def _clean_cache_key(cache_dir: Path, key: str) -> List[str]:
+    removed = []
+    if not key or not cache_dir.is_dir():
+        return removed
+    frames_dir = cache_dir / f"frames_{key}"
+    if frames_dir.is_dir():
+        shutil.rmtree(frames_dir, ignore_errors=True)
+        removed.append(frames_dir.name)
+    for fname in (f"hook_{key}.mp4", f"meta_{key}.json", f"sheet_{key}.jpg"):
+        fp = cache_dir / fname
+        if fp.exists():
+            try:
+                fp.unlink(missing_ok=True)
+                removed.append(fname)
+            except Exception:
+                pass
+    return removed
+
+
+def _is_under(path: Path, base: Path) -> bool:
+    try:
+        path.resolve().relative_to(base.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def delete_benchmark_media(
+    project_dir: Path,
+    cache_dir: Path,
+    topic_id: str = "",
+    bm_id: str = "",
+    delete_project_file: bool = False,
+) -> dict:
+    """Delete standalone benchmark media/cache, and optionally an episode's 对标原片 file when explicitly confirmed."""
+    tid = str(topic_id or "").strip()
+    bid = str(bm_id or "").strip()
+    base_res = cleanup_topic_benchmark_cache(cache_dir, topic_id=tid, bm_id=bid)
+    removed_files = list(base_res.get("removed_files") or [])
+    cleaned_keys = set(base_res.get("cleaned_keys") or [])
+    in_project = False
+    episode_name = ""
+    deleted_project_file = False
+
+    if bid:
+        items = scan_local_benchmarks(project_dir, cache_dir)
+        target = next((x for x in items if x["id"] == bid), None)
+        if target:
+            mp4_raw = target.get("mp4_path") or ""
+            mp4_path = Path(mp4_raw) if mp4_raw else None
+            if target.get("scope") == "episode":
+                in_project = True
+                episode_name = str(target.get("episode") or "")
+                stage_name = str(target.get("stage") or "")
+                if delete_project_file and mp4_path and stage_name in ("生产中", "已发布") and episode_name:
+                    allowed_dir = project_dir / stage_name / episode_name / "对标原片"
+                    if _is_under(mp4_path, allowed_dir):
+                        stem = mp4_path.stem
+                        for ext in (*SUPPORTED_VIDEO_EXTS, *SUPPORTED_IMAGE_EXTS, ".json"):
+                            cand = allowed_dir / f"{stem}{ext}"
+                            if cand.is_file() and _is_under(cand, allowed_dir):
+                                try:
+                                    cand.unlink(missing_ok=True)
+                                    removed_files.append(cand.name)
+                                    if cand == mp4_path:
+                                        deleted_project_file = True
+                                except Exception:
+                                    pass
+                        removed_files.extend(_clean_cache_key(cache_dir, bid))
+                        cleaned_keys.add(bid)
+            elif target.get("scope") == "topic" and mp4_path:
+                allowed_dir = pool_dir(cache_dir)
+                if _is_under(mp4_path, allowed_dir):
+                    stem = mp4_path.stem
+                    for ext in (*SUPPORTED_VIDEO_EXTS, *SUPPORTED_IMAGE_EXTS, ".json"):
+                        cand = allowed_dir / f"{stem}{ext}"
+                        if cand.is_file() and _is_under(cand, allowed_dir):
+                            try:
+                                cand.unlink(missing_ok=True)
+                                removed_files.append(cand.name)
+                            except Exception:
+                                pass
+                removed_files.extend(_clean_cache_key(cache_dir, bid))
+                cleaned_keys.add(bid)
+        elif bid not in cleaned_keys:
+            # No live file found; safe to clean orphan cache entries only if not referenced by episode folder
+            removed_files.extend(_clean_cache_key(cache_dir, bid))
+            cleaned_keys.add(bid)
+
+    return {
+        "removed_files": removed_files,
+        "cleaned_keys": sorted(cleaned_keys),
+        "in_project": in_project,
+        "episode": episode_name,
+        "deleted_project_file": deleted_project_file,
+    }
+
+
 def _first_frame_key(material_id: str) -> str:
     return hashlib.sha1(str(material_id or "").encode("utf-8")).hexdigest()[:12]
 
