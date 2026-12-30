@@ -4886,6 +4886,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                   ${x.matchedEp ? (x.matchedEp.stage === 'published'
                     ? `<button type="button" class="btn btn-sm is-stage is-published" data-jump-lab="${h(x.matchedEp.video_id)}">已发布 · ${h(x.matchedEp.video_id)}</button>`
                     : (m.id ? renderMaterialStageBtn(m.id, stageMap) : `<button type="button" class="btn btn-sm is-stage is-producing" data-prep-jump="${h(`${x.matchedEp.stage}:${x.matchedEp.folder_name}`)}">生产中 · ${h(x.matchedEp.video_id)}</button>`)) : ''}
+                  ${_topicHasDissectArchive(x) ? `<button type="button" class="btn btn-sm" data-view-dissect="${h(t.id)}" title="回看这条对标的原片、3秒切片、逐字稿与复刻卡">回看拆解</button>` : ''}
                   <button type="button" class="btn btn-sm" data-bind-schedule="${h(t.id)}">改任务</button>
                 </div>
               </div>` : `<div class="tlib-ops-cell">
@@ -5697,6 +5698,20 @@ function _buildUnifiedUsedCtxs(ctxs) {
   return [...base, ...direct];
 }
 
+function _topicHasDissectArchive(x) {
+  return Boolean(
+    x?.matchedBm?.mp4_path
+    || x?.matchedBm?.dissected
+    || x?.topic?.dissect_report
+    || x?.m0?.source_content
+    || x?.m0?.video_transcript
+  );
+}
+
+function _isDissectArchived(x) {
+  return Boolean(x?.matchedEp?.stage === 'published' || x?.matchedBm?.stage === '已发布');
+}
+
 async function enqueueAndOpenDissect({ topicId = '', materialId = '' } = {}) {
   let tid = topicId;
   if (!tid && materialId) {
@@ -5710,6 +5725,15 @@ async function enqueueAndOpenDissect({ topicId = '', materialId = '' } = {}) {
     }
   }
   if (!tid) return toast('未能定位要拆解的选题');
+  const existingCtx = buildTopicContexts().find(x => x.topic.id === tid);
+  if (existingCtx && _isDissectArchived(existingCtx)) {
+    activeTopicId = tid;
+    activeBmId = existingCtx.matchedBm?.id || '';
+    topicSub = 'dissect';
+    saveUIState();
+    switchTab('topics');
+    return toast('该素材已发布归档，已直接打开拆解回看');
+  }
   const enq = await post('/api/topics/enqueue', { id: tid, download: true });
   activeTopicId = tid;
   activeBmId = '';
@@ -5761,12 +5785,12 @@ function showPickDissectModal(topicIds = [], groupLabel = '') {
   });
 }
 
-function renderDissectDesk(subNav, dissectCtxs) {
+function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
   const allBms = (state?.benchmarks || []).filter(b => b.has_video !== false && b.video_url);
-  const linkedBmIds = new Set(dissectCtxs.map(x => x.matchedBm?.id || x.topic?.bm_id).filter(Boolean));
+  const linkedBmIds = new Set([...dissectCtxs, ...archivedCtxs].map(x => x.matchedBm?.id || x.topic?.bm_id).filter(Boolean));
   const orphanBms = allBms.filter(b => b.scope === 'topic' && !linkedBmIds.has(b.id));
 
-  let selCtx = dissectCtxs.find(x => x.topic.id === activeTopicId) || null;
+  let selCtx = dissectCtxs.find(x => x.topic.id === activeTopicId) || archivedCtxs.find(x => x.topic.id === activeTopicId) || null;
   let selBm = selCtx ? (selCtx.matchedBm || (activeBmId ? allBms.find(b => b.id === activeBmId) : null)) : (allBms.find(b => b.id === activeBmId) || null);
   if (!selCtx && !selBm) {
     if (dissectCtxs.length) {
@@ -5779,42 +5803,51 @@ function renderDissectDesk(subNav, dissectCtxs) {
       activeBmId = selBm.id;
     }
   }
+  const isViewingArchive = Boolean(selCtx && !dissectCtxs.some(x => x.topic.id === selCtx.topic.id));
+
+  const renderQueueItem = x => {
+    const t = x.topic;
+    const m = x.m0 || {};
+    const bm = x.matchedBm;
+    const hasVid = Boolean(bm?.mp4_path);
+    const hasCut = Boolean(bm?.dissected && bm?.meta?.frames?.length);
+    const hasTr = Boolean(m.source_content || m.video_transcript);
+    const hasRep = Boolean(t.dissect_report);
+    const ep = x.matchedEp;
+    const epIsPublished = ep?.stage === 'published' || bm?.stage === '已发布';
+    const epIsActive = Boolean((ep && !epIsPublished) || bm?.stage === '生产中');
+    const epTagTxt = ep?.video_id || (bm?.episode && bm.episode !== '选题待立项' ? bm.episode.split('-')[0] : '');
+    const isAct = selCtx?.topic.id === t.id;
+    return `<button type="button" class="bm-btn${isAct ? ' active' : ''}" data-select-topic="${h(t.id)}">
+      ${m.cover_url || bm?.cover_url ? `<img src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
+      <div style="min-width:0;flex:1">
+        <div class="bm-name">${h(t.title || m.title || '未命名')}</div>
+        <div class="bm-meta">${h(m.author || '待补充作者')}</div>
+        <div class="dissect-queue-badges">
+          ${epIsPublished ? `<span class="tag tag-xs green">已使用${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
+          ${epIsActive ? `<span class="tag tag-xs blue">使用中${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
+          ${hasVid ? '<span class="tag tag-xs green">有原片</span>' : '<span class="tag tag-xs">待下原片</span>'}
+          ${hasCut ? '<span class="tag tag-xs blue">已切3s</span>' : ''}
+          ${hasTr ? '<span class="tag tag-xs green">有逐字稿</span>' : ''}
+          ${hasRep ? '<span class="tag tag-xs purple">复刻卡</span>' : ''}
+        </div>
+      </div>
+    </button>`;
+  };
 
   const leftCol = `<div class="dissect-side">
     <div class="card cc-panel">
       <div class="card-head"><h3 class="card-title">拆解队列</h3><span class="card-note">${dissectCtxs.length}</span></div>
       ${dissectCtxs.length ? `<div class="bm-list">
-        ${dissectCtxs.map(x => {
-          const t = x.topic;
-          const m = x.m0 || {};
-          const bm = x.matchedBm;
-          const hasVid = Boolean(bm?.mp4_path);
-          const hasCut = Boolean(bm?.dissected && bm?.meta?.frames?.length);
-          const hasTr = Boolean(m.source_content || m.video_transcript);
-          const hasRep = Boolean(t.dissect_report);
-          const ep = x.matchedEp;
-          const epIsPublished = ep?.stage === 'published' || bm?.stage === '已发布';
-          const epIsActive = Boolean((ep && !epIsPublished) || bm?.stage === '生产中');
-          const epTagTxt = ep?.video_id || (bm?.episode && bm.episode !== '选题待立项' ? bm.episode.split('-')[0] : '');
-          const isAct = selCtx?.topic.id === t.id;
-          return `<button type="button" class="bm-btn${isAct ? ' active' : ''}" data-select-topic="${h(t.id)}">
-            ${m.cover_url || bm?.cover_url ? `<img src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
-            <div style="min-width:0;flex:1">
-              <div class="bm-name">${h(t.title || m.title || '未命名')}</div>
-              <div class="bm-meta">${h(m.author || '待补充作者')}</div>
-              <div class="dissect-queue-badges">
-                ${epIsPublished ? `<span class="tag tag-xs green">已使用${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
-                ${epIsActive ? `<span class="tag tag-xs blue">使用中${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
-                ${hasVid ? '<span class="tag tag-xs green">有原片</span>' : '<span class="tag tag-xs">待下原片</span>'}
-                ${hasCut ? '<span class="tag tag-xs blue">已切3s</span>' : ''}
-                ${hasTr ? '<span class="tag tag-xs green">有逐字稿</span>' : ''}
-                ${hasRep ? '<span class="tag tag-xs purple">复刻卡</span>' : ''}
-              </div>
-            </div>
-          </button>`;
-        }).join('')}
-      </div>` : `<div class="cc-empty-mini">队列为空，去「对标库」或「选题库」点 <b>拆解</b> 即可加入这里</div>`}
+        ${dissectCtxs.map(renderQueueItem).join('')}
+      </div>` : `<div class="cc-empty-mini">当前无待拆／进行中项目，去「对标库」或「选题库」点 <b>拆解</b> 加入</div>`}
     </div>
+    ${archivedCtxs.length ? `<details class="card cc-panel dissect-archive-box"${isViewingArchive ? ' open' : ''}>
+      <summary class="dissect-archive-sum"><span>已归档拆解</span><span class="card-note">${archivedCtxs.length}</span></summary>
+      <div class="bm-list" style="margin-top:8px">
+        ${archivedCtxs.map(renderQueueItem).join('')}
+      </div>
+    </details>` : ''}
     ${orphanBms.length ? `<div class="card cc-panel">
       <div class="card-head"><h3 class="card-title">本地原片</h3><span class="card-note">${orphanBms.length}</span></div>
       <div class="bm-list">
@@ -5865,6 +5898,7 @@ function renderDissectDesk(subNav, dissectCtxs) {
           <div class="dissect-head-text">
             <h3 class="dissect-head-title">${h(t?.title || bm?.title || m.title || '未命名视频')}</h3>
             <div class="dissect-meta-row">
+              ${isViewingArchive ? '<span class="tag tag-xs green">已归档</span>' : ''}
               ${isInProject ? `<span class="tag tag-xs ${epIsPublished ? 'green' : 'blue'}">${epIsPublished ? '已使用' : '使用中'}${epLabel ? ` · ${h(epLabel)}` : ''}</span>` : ''}
               ${m.id ? renderPlatformPill(m) : ''}
               ${m.ref_code ? renderRefCodePill(m.ref_code) : ''}
@@ -5879,9 +5913,11 @@ function renderDissectDesk(subNav, dissectCtxs) {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${t ? `<button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务'}</button>` : ''}
-          ${t ? (isInProject
-            ? `<button type="button" class="btn btn-sm" data-dissect-dequeue="${h(t.id)}" title="只移出拆解队列，不动项目文件夹里的原片">移出队列</button>`
-            : `<button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="退回选题库并清理本地下载的视频、封面与拆解缓存">退回选题库</button>`) : ''}
+          ${t ? (isViewingArchive
+            ? `<button type="button" class="btn btn-sm" data-tsub="used" title="返回已使用列表">← 返回已使用</button>`
+            : (isInProject
+              ? `<button type="button" class="btn btn-sm" data-dissect-dequeue="${h(t.id)}" title="移出活跃拆解队列并归档到「已使用」（原片与拆解内容保留）">移出队列</button>`
+              : `<button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="退回选题库并清理本地下载的视频、封面与拆解缓存">退回选题库</button>`)) : ''}
           <button type="button" class="btn btn-sm del-btn" data-dissect-delete="1" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-in-project="${isInProject ? '1' : '0'}" data-ep-label="${h(epLabel)}" data-bm-ep="${h(bm?.episode || '')}" data-title="${h(t?.title || bm?.title || m.title || '该素材')}" title="${isInProject ? '删除项目夹内的对标原片与缓存（会二次确认）' : '删除本地视频、封面与拆解缓存'}">删除</button>
         </div>
       </div>
@@ -6009,7 +6045,8 @@ function renderTopics() {
 
   const pubEpsCnt = allEps.filter(_isScheduledOrPublished).length;
   const prepEps = activeEpisodes();
-  const dissectCtxs = ctxs.filter(x => Boolean(x.topic?.need_dissect) || x.topic?.decision === 'dissecting');
+  const dissectCtxs = ctxs.filter(x => (Boolean(x.topic?.need_dissect) || x.topic?.decision === 'dissecting') && !_isDissectArchived(x));
+  const archivedDissectCtxs = ctxs.filter(x => _topicHasDissectArchive(x) && (_isDissectArchived(x) || (!x.topic?.need_dissect && x.topic?.decision !== 'dissecting' && Boolean(x.matchedEp))));
   const subNav = `<div class="bench-head">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <div class="sub-tabs">
@@ -6063,7 +6100,7 @@ function renderTopics() {
   </div>`;
 
   if (topicSub === 'dissect') {
-    return renderDissectDesk(subNav, dissectCtxs);
+    return renderDissectDesk(subNav, dissectCtxs, archivedDissectCtxs);
   }
 
   if (topicSub === 'cocreate') {
@@ -9872,12 +9909,19 @@ document.addEventListener('click', async e => {
       }
       return;
     }
+    if (btn.dataset.viewDissect) {
+      activeTopicId = btn.dataset.viewDissect;
+      activeBmId = '';
+      topicSub = 'dissect';
+      saveUIState();
+      return render();
+    }
     if (btn.dataset.dissectDequeue) {
       const tid = btn.dataset.dissectDequeue;
       await post('/api/topics/update', { id: tid, patch: { need_dissect: false } });
       if (activeTopicId === tid) activeTopicId = '';
       await loadState();
-      return toast('已移出拆解队列（项目原片已保留）');
+      return toast('已移出拆解队列并归档至「已使用」（可随时点「回看拆解」）');
     }
     if (btn.dataset.dissectDelete) {
       const tid = btn.dataset.topicId || '';

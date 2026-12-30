@@ -2726,6 +2726,19 @@ button.scope-tag:hover{filter:brightness(.95)}
   border-color: var(--blue-border);
   background: var(--blue-bg);
 }
+.dissect-archive-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+.dissect-archive-sum::-webkit-details-marker { display: none; }
+.dissect-archive-sum::before { content: '▸ '; color: var(--muted); font-size: 11px; margin-right: 4px; }
+.dissect-archive-box[open] .dissect-archive-sum::before { content: '▾ '; }
 @media (max-width: 960px) {
   .dissect-layout { grid-template-columns: 1fr; }
 }
