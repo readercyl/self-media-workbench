@@ -5599,13 +5599,23 @@ function renderEpisodeCompare(subNav, ctxs) {
       : `<div class="cmp-card cmp-bm-card is-empty"><div><div style="font-weight:var(--fw-bold);color:var(--ink-2)">暂无对标</div>${regBench ? `<div class="card-note" style="margin-top:4px">${h(regBench)}</div>` : ''}</div></div>`;
 
     const vidHasData = Boolean(vidStat && (vidStat.xhs || vidStat.dy || vidStat.wx || vidStat.bili));
+    const pubTimeRaw = ep.scheduled_publish_at
+      ? fmtPushTime(ep.scheduled_publish_at)
+      : (vidStat?.publish_time
+          ? String(vidStat.publish_time).replace('/', '-')
+          : (ep.publish_date
+              ? String(ep.publish_date).slice(5)
+              : (vidStat?.publish_date
+                  ? String(vidStat.publish_date).slice(5)
+                  : (ep.date_str ? String(ep.date_str).replace('.', '-') : ''))));
+    const pubLabel = ep.stage === 'published'
+      ? (pubTimeRaw ? `发布 ${pubTimeRaw}` : '')
+      : (ep.scheduled_publish_at ? `⏱ 定发 ${fmtPushTime(ep.scheduled_publish_at)}` : (pubTimeRaw ? `日期 ${pubTimeRaw}` : ''));
     const myStatsHtml = vidHasData
-      ? `<div class="cmp-meta"><span>抖 ${vidStat.dy ? compact(vidStat.dy.plays) : '—'} · 视 ${vidStat.wx ? compact(vidStat.wx.plays) : '—'} · 红 ${compact(vidStat.xhs?.views)}${vidStat.bili ? ` · B ${compact(vidStat.bili.plays)}` : ''}</span></div>`
+      ? `${pubLabel ? `<div class="cmp-meta"><span>${h(pubLabel)}</span></div>` : ''}<div class="cmp-meta"><span>抖 ${vidStat.dy ? compact(vidStat.dy.plays) : '—'} · 视 ${vidStat.wx ? compact(vidStat.wx.plays) : '—'} · 红 ${compact(vidStat.xhs?.views)}${vidStat.bili ? ` · B ${compact(vidStat.bili.plays)}` : ''}</span></div>`
       : (ep.stage === 'published'
-          ? `<div class="cmp-meta"><span>${h(ep.publish_date || ep.date_str || '近期')} · 待采集</span></div>`
-          : (ep.scheduled_publish_at
-              ? `<div class="cmp-meta"><span>⏱ 定发 ${h(fmtPushTime(ep.scheduled_publish_at))}</span></div>`
-              : (ep.publish_date || ep.date_str ? `<div class="cmp-meta"><span>日期 ${h(ep.publish_date || ep.date_str)}</span></div>` : '')));
+          ? `<div class="cmp-meta"><span>${h(pubLabel || '近期')} · 待采集</span></div>`
+          : (pubLabel ? `<div class="cmp-meta"><span>${h(pubLabel)}</span></div>` : ''));
 
     const canDelete = Boolean(ep.can_delete ?? (ep.stage === 'producing' && !ep.scheduled_publish_at && !ep.prefill_at && !ep.assets?.video && !ep.assets?.cover && !ep.assets?.has_footage && !ep.assets?.has_plan && !ep.assets?.has_bench));
     const myCardHtml = `<article class="cmp-card cmp-my-card">
