@@ -1007,6 +1007,25 @@ video::-webkit-media-controls-fullscreen-button{display:none !important}
 .hook-frame .f-sec{background:#ffe324;color:#111827}
 .f-lbl{position:absolute;bottom:0;left:0;right:0;padding:15px 8px 6px;font-size:var(--fs-xs);font-weight:var(--fw-medium);color:#fff;background:linear-gradient(transparent,rgba(15,23,42,.9))}
 
+/* Global Refresh-Proof Live Task Dock & Inline Progress Strip */
+.task-dock{position:sticky;top:62px;z-index:35;max-width:1440px;margin:8px auto 0;padding:0 24px;display:grid;gap:6px}
+.task-dock[hidden]{display:none}
+.td-item{display:flex;align-items:center;gap:12px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border:1px solid var(--blue-border);box-shadow:0 6px 20px rgba(47,84,235,.09)}
+.td-dot{width:8px;height:8px;border-radius:999px;background:var(--blue);flex-shrink:0;animation:tdPulse 1.2s ease-in-out infinite}
+.td-main{flex:1;min-width:0;display:grid;gap:4px}
+.td-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;min-width:0}
+.td-label{font-size:var(--fs-meta);font-weight:var(--fw-bold);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.td-meta{font-size:var(--fs-xs);font-weight:var(--fw-medium);color:var(--muted);white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums}
+.td-bar,.ds-prog-bar{height:5px;border-radius:999px;background:rgba(47,84,235,.12);overflow:hidden;width:100%}
+.td-fill,.ds-prog-fill{height:100%;border-radius:999px;background:var(--blue);transition:width .35s ease}
+.td-fill.is-indet,.ds-prog-fill.is-indet{width:38%;animation:tdSlide 1.4s ease-in-out infinite}
+.ds-inline-prog{margin-top:10px;padding:8px 11px;border-radius:10px;background:var(--blue-bg);border:1px solid var(--blue-border);display:grid;gap:5px}
+.ds-inline-prog-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--fs-meta);color:var(--blue);font-weight:var(--fw-medium)}
+.ds-inline-prog-top span:last-child{font-variant-numeric:tabular-nums;font-weight:var(--fw-bold);flex-shrink:0}
+.tag.is-pulse{animation:tdPulse 1.2s ease-in-out infinite}
+@keyframes tdPulse{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes tdSlide{0%{transform:translateX(-110%)}100%{transform:translateX(300%)}}
+
 /* Dissect Bottom: 4-Step Flow, Uniform Media Strip & Split Code/Structure */
 .dissect-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
 .ds-step{display:flex;align-items:center;gap:7px;padding:7px 10px;border-radius:10px;background:var(--subtle);border:1px solid var(--border);font-size:var(--fs-meta);font-weight:var(--fw-medium);color:var(--muted);min-width:0;cursor:pointer;text-align:left;font-family:inherit;transition:border-color .15s ease,background .15s ease}

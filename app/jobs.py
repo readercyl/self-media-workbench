@@ -87,7 +87,14 @@ class Jobs:
 
     def recent_tasks(self, limit=20):
         with self.lock:
-            return [self._slim_task(self.tasks[tid]) for tid in self.task_order[:limit] if tid in self.tasks]
+            active_ids = set(self.active.values())
+            ordered = [tid for tid in self.task_order if tid in active_ids and tid in self.tasks]
+            for tid in self.task_order:
+                if tid not in active_ids and tid in self.tasks:
+                    ordered.append(tid)
+                if len(ordered) >= max(limit, len(active_ids)):
+                    break
+            return [self._slim_task(self.tasks[tid]) for tid in ordered]
 
     def _save_task(self, task):
         if not task or "id" not in task:
@@ -348,9 +355,10 @@ class Jobs:
         elif req_engine == "auto" and local_bm and w_info["available"]:
             use_whisper = True
 
+        from_pipe = bool(pl.get("_from_pipeline"))
         warnings = []
         if use_whisper:
-            self.progress(task, f"正在本地转写逐字稿（{w_info['model_name']}）…", 25)
+            self.progress(task, f"{'2/3 ' if from_pipe else ''}正在本地转写逐字稿（{w_info['model_name']}）…", 48 if from_pipe else 25)
             asr = transcribe.transcribe_video(
                 Path(local_bm["mp4_path"]),
                 data_root=self.root,
@@ -364,7 +372,7 @@ class Jobs:
         else:
             if req_engine != "getnote" and local_bm and not w_info["available"]:
                 warnings.append(f"本地 Whisper 不可用（{w_info['reason']}），已改用 Get笔记")
-            self.progress(task, "暂无本地原片，改用 Get笔记 提取逐字稿…", 25)
+            self.progress(task, f"{'2/3 ' if from_pipe else ''}暂无本地原片，改用 Get笔记 提取逐字稿…", 48 if from_pipe else 25)
             gn_res = providers.collect(store, m["url"], provider="auto", retry=retry, max_calls=0)
             if not gn_res.get("operation_success"):
                 raise ValueError("Get笔记提取失败：" + "；".join(gn_res.get("issues") or ["请检查登录与链接状态"]))
@@ -376,7 +384,7 @@ class Jobs:
             source_engine = "getnote"
             glossary_fixes = 0
 
-        self.progress(task, "正在 AI 校对错别字与拆口语短句…", 65)
+        self.progress(task, f"{'2/3 ' if from_pipe else ''}正在 AI 校对错别字与拆口语短句…", 68 if from_pipe else 65)
         try:
             proof = transcribe.proofread_and_segment(
                 raw_segments,
@@ -440,7 +448,7 @@ class Jobs:
             raise ValueError("素材不存在")
 
         saved_doc = store.mutate("materials", _save_transcript)
-        self.progress(task, "逐字稿提取与校对完成", 100)
+        self.progress(task, "逐字稿提取与校对完成", 75 if from_pipe else 100)
         return {
             "status": "success",
             "id": mid,
@@ -935,6 +943,7 @@ class Jobs:
                 "bm_id": str((bm or {}).get("id") or ""),
                 "engine": "auto",
                 "retry": force,
+                "_from_pipeline": True,
             }})
             warnings.extend(ext_res.get("warnings") or [])
             m0 = store.get("materials", mid) or m0

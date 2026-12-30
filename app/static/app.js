@@ -645,33 +645,241 @@ async function post(url, body) {
   return d;
 }
 
-async function pollTask(taskId, label) {
-  toast(`${label}已启动，后台执行中…`, 10000);
-  for (let i = 0; i < 180; i++) {
-    await new Promise(res => setTimeout(res, 1500));
-    let r;
-    try {
-      r = await fetch(`/api/task/${encodeURIComponent(taskId)}`, { cache: 'no-store' });
-    } catch {
-      serverOnline = false;
-      renderHeader();
-      continue;
-    }
-    if (r.status === 404) throw new Error('任务状态已失效，请刷新查看');
-    if (!r.ok) continue;
-    serverOnline = true;
-    const t = await r.json();
-    if (t.status === 'done' || t.status === 'completed' || t.status === 'success' || t.status === 'partial') {
-      await loadState();
-      toast(t.status === 'partial' ? `${label}部分完成` : `${label}完成`, 4200);
+const liveTasks = new Map();
+let _taskPollTimer = null;
+let _taskPollInFlight = false;
+
+function _shortTaskTitle(raw, maxLen = 18) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
+}
+
+function _taskLabelOf(t) {
+  const pl = t?.payload || {};
+  const tp = pl.topic_id ? (state?.topics || []).find(x => x.id === pl.topic_id) : null;
+  const mat = pl.material_id ? (state?.materials || []).find(x => x.id === pl.material_id) : null;
+  const target = _shortTaskTitle(tp?.title || mat?.ref_code || mat?.title || pl.folder_name || pl.video_id || '');
+  const map = {
+    dissect_pipeline: '一键拆解',
+    extract: '转写校对',
+    dissect_report: '结构分析',
+    download_media: '下载原片',
+    analyze_topic: '选题研判',
+    metrics_refresh: '四端数据采集',
+    metrics_briefing: '生成数据简报',
+    publish_prefill: '四端定时发布',
+    prediction_run: '内容预测',
+    prediction_retrain: '重训预测模型',
+    cocreate_run: '共创生成',
+    generate: '批量生成选题',
+    link: '素材入库',
+    keywords: '关键词采集',
+  };
+  const base = map[t?.kind] || t?.label || '后台任务';
+  return target ? `${base} · ${target}` : base;
+}
+
+function _activeTaskForTopic(tid, matId = '') {
+  if (!tid && !matId) return null;
+  for (const t of liveTasks.values()) {
+    const pl = t.payload || {};
+    if (tid && pl.topic_id === tid && ['dissect_pipeline', 'extract', 'dissect_report', 'download_media'].includes(t.kind)) {
       return t;
     }
-    if (t.status === 'failed' || t.status === 'error') {
-      await loadState();
-      throw new Error(t.error || `${label}失败`);
+    if (matId && pl.material_id === matId && t.kind === 'extract') {
+      return t;
     }
   }
-  toast(`${label}仍在后台运行，稍后点刷新查看`);
+  return null;
+}
+
+function _syncBusyFlagsFromLiveTasks() {
+  let dAll = '', dRep = '', dTr = '', dDl = '', dPred = '', dCc = '', mRef = false, bRun = false, aTest = false;
+  for (const t of liveTasks.values()) {
+    const pl = t.payload || {};
+    if (t.kind === 'dissect_pipeline' && pl.topic_id) dAll = pl.topic_id;
+    if (t.kind === 'dissect_report' && pl.topic_id) dRep = pl.topic_id;
+    if (t.kind === 'extract' && pl.material_id) dTr = pl.material_id;
+    if (t.kind === 'download_media' && pl.topic_id) dDl = pl.topic_id;
+    if (t.kind === 'prediction_run' && pl.video_id) dPred = pl.video_id;
+    if (t.kind === 'cocreate_run' && pl.step) dCc = pl.step;
+    if (t.kind === 'metrics_refresh') mRef = true;
+    if (t.kind === 'metrics_briefing') bRun = true;
+    if (t.kind === 'connection') aTest = true;
+  }
+  dissectingAllId = dAll;
+  reportingTopicId = dRep;
+  extractingMatId = dTr;
+  downloadingTopicId = dDl;
+  if (typeof predictingVid !== 'undefined') predictingVid = dPred;
+  if (typeof ccBusyStep !== 'undefined') ccBusyStep = dCc;
+  metricsRefreshing = mRef;
+  briefingRunning = bRun;
+  aiTesting = aTest;
+}
+
+function _progHtmlForTask(t) {
+  const hasPct = typeof t.progress_pct === 'number' && Number.isFinite(t.progress_pct);
+  const pct = hasPct ? Math.max(0, Math.min(100, Math.round(t.progress_pct))) : null;
+  const text = String(t.progress || '执行中…');
+  return { hasPct, pct, text };
+}
+
+function paintTaskDock() {
+  const dock = $('taskDock');
+  if (dock) {
+    const visible = [...liveTasks.values()].filter(t => t.kind !== 'connection');
+    if (!visible.length) {
+      dock.hidden = true;
+      dock.innerHTML = '';
+    } else {
+      dock.hidden = false;
+      dock.innerHTML = visible.map(t => {
+        const { hasPct, pct, text } = _progHtmlForTask(t);
+        const lbl = t.label || _taskLabelOf(t);
+        return `<div class="td-item" data-task-id="${h(t.id)}">
+          <i class="td-dot"></i>
+          <div class="td-main">
+            <div class="td-row">
+              <span class="td-label">${h(lbl)}</span>
+              <span class="td-meta">${h(text)}${hasPct ? ` · ${pct}%` : ''}</span>
+            </div>
+            <div class="td-bar"><div class="td-fill${hasPct ? '' : ' is-indet'}"${hasPct ? ` style="width:${pct}%"` : ''}></div></div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+  const strip = $('dsInlineProg');
+  if (strip) {
+    const tid = strip.dataset.topicId || '';
+    const mid = strip.dataset.matId || '';
+    const act = _activeTaskForTopic(tid, mid);
+    if (act) {
+      const { hasPct, pct, text } = _progHtmlForTask(act);
+      const tEl = strip.querySelector('[data-dsp-text]');
+      const pEl = strip.querySelector('[data-dsp-pct]');
+      const fEl = strip.querySelector('.ds-prog-fill');
+      if (tEl) tEl.textContent = text;
+      if (pEl) pEl.textContent = hasPct ? `${pct}%` : '执行中';
+      if (fEl) {
+        fEl.classList.toggle('is-indet', !hasPct);
+        fEl.style.width = hasPct ? `${pct}%` : '';
+      }
+    }
+  }
+}
+
+function _registerLiveTask(task, label = '') {
+  if (!task?.id) return null;
+  const existing = liveTasks.get(task.id);
+  const entry = existing || {
+    id: task.id,
+    kind: task.kind || '',
+    label: label || _taskLabelOf(task),
+    payload: task.payload || {},
+    status: task.status || 'running',
+    progress: task.progress || '等待执行…',
+    progress_pct: typeof task.progress_pct === 'number' ? task.progress_pct : null,
+    waiters: [],
+  };
+  if (label) entry.label = label;
+  if (task.kind) entry.kind = task.kind;
+  if (task.payload) entry.payload = task.payload;
+  if (task.progress) entry.progress = task.progress;
+  if (typeof task.progress_pct === 'number') entry.progress_pct = task.progress_pct;
+  if (task.status) entry.status = task.status;
+  liveTasks.set(task.id, entry);
+  _syncBusyFlagsFromLiveTasks();
+  paintTaskDock();
+  ensureTaskPoller();
+  return entry;
+}
+
+function ensureTaskPoller() {
+  if (_taskPollTimer || !liveTasks.size) return;
+  _taskPollTimer = setInterval(async () => {
+    if (_taskPollInFlight || !liveTasks.size) {
+      if (!liveTasks.size && _taskPollTimer) { clearInterval(_taskPollTimer); _taskPollTimer = null; }
+      return;
+    }
+    _taskPollInFlight = true;
+    let needReload = false;
+    const finished = [];
+    try {
+      for (const [tid, entry] of [...liveTasks.entries()]) {
+        if (entry.kind === 'publish_prefill') continue;
+        let r;
+        try {
+          r = await fetch(`/api/task/${encodeURIComponent(tid)}`, { cache: 'no-store' });
+        } catch {
+          serverOnline = false;
+          renderHeader();
+          continue;
+        }
+        if (r.status === 404) {
+          finished.push({ tid, entry, err: new Error('任务状态已失效，请刷新查看') });
+          continue;
+        }
+        if (!r.ok) continue;
+        serverOnline = true;
+        const t = await r.json();
+        entry.status = t.status || entry.status;
+        if (t.progress) entry.progress = t.progress;
+        if (typeof t.progress_pct === 'number') entry.progress_pct = t.progress_pct;
+        if (t.status === 'done' || t.status === 'completed' || t.status === 'success' || t.status === 'partial') {
+          finished.push({ tid, entry, result: t });
+          needReload = true;
+        } else if (t.status === 'failed' || t.status === 'error') {
+          finished.push({ tid, entry, err: new Error(t.error || `${entry.label}失败`) });
+          needReload = true;
+        }
+      }
+      for (const item of finished) {
+        liveTasks.delete(item.tid);
+        _syncBusyFlagsFromLiveTasks();
+        if (item.err) {
+          toast(item.err.message, 4800, 'error');
+          for (const w of item.entry.waiters) w.reject(item.err);
+        } else {
+          toast(item.result.status === 'partial' ? `${item.entry.label}部分完成` : `${item.entry.label}完成`, 3800);
+          for (const w of item.entry.waiters) w.resolve(item.result);
+        }
+        item.entry.waiters = [];
+      }
+      paintTaskDock();
+      if (needReload) await loadState({ force: true });
+      if (!liveTasks.size && _taskPollTimer) { clearInterval(_taskPollTimer); _taskPollTimer = null; }
+    } finally {
+      _taskPollInFlight = false;
+    }
+  }, 1000);
+}
+
+function resumeActiveTasksFromState() {
+  const prevKeys = new Set([...liveTasks.keys()]);
+  let changed = false;
+  for (const t of (state?.tasks || [])) {
+    if (t.status !== 'queued' && t.status !== 'running') continue;
+    if (t.kind === 'publish_prefill') continue;
+    if (!prevKeys.has(t.id)) changed = true;
+    _registerLiveTask(t);
+  }
+  _syncBusyFlagsFromLiveTasks();
+  paintTaskDock();
+  if (changed) {
+    renderHeader();
+    if (tab === 'topics' && topicSub === 'dissect') render();
+  }
+}
+
+function pollTask(taskId, label) {
+  const known = (state?.tasks || []).find(x => x.id === taskId) || { id: taskId, status: 'running' };
+  const entry = _registerLiveTask(known, label);
+  return new Promise((resolve, reject) => {
+    entry.waiters.push({ resolve, reject });
+    toast(`${label}已启动，后台执行中（刷新不中断）…`, 3200);
+  });
 }
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
@@ -957,6 +1165,7 @@ async function loadState(opts = {}) {
   }
   render();
   resumePushIfRunning();
+  resumeActiveTasksFromState();
 }
 
 function renderHeader() {
@@ -5917,6 +6126,8 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
     const epIsPublished = ep?.stage === 'published' || bm?.stage === '已发布';
     const epIsActive = Boolean((ep && !epIsPublished) || bm?.stage === '生产中');
     const epTagTxt = ep?.video_id || (bm?.episode && bm.episode !== '选题待立项' ? bm.episode.split('-')[0] : '');
+    const qTask = _activeTaskForTopic(t.id, m.id);
+    const qBusyLbl = qTask ? ({ dissect_pipeline: '拆解中', extract: '转写中', dissect_report: '分析中', download_media: '下载中' }[qTask.kind] || '执行中') : '';
     const isAct = selCtx?.topic.id === t.id;
     return `<button type="button" class="bm-btn${isAct ? ' active' : ''}" data-select-topic="${h(t.id)}">
       ${m.cover_url || bm?.cover_url ? `<img src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
@@ -5924,6 +6135,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
         <div class="bm-name">${h(t.title || m.title || '未命名')}</div>
         <div class="bm-meta">${h(m.author || '待补充作者')}</div>
         <div class="dissect-queue-badges">
+          ${qBusyLbl ? `<span class="tag tag-xs blue is-pulse">${h(qBusyLbl)}</span>` : ''}
           ${epIsPublished ? `<span class="tag tag-xs green">已使用${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
           ${epIsActive ? `<span class="tag tag-xs blue">使用中${epTagTxt ? ` · ${h(epTagTxt)}` : ''}</span>` : ''}
           ${hasVid ? '<span class="tag tag-xs green">有原片</span>' : '<span class="tag tag-xs">待原片</span>'}
@@ -6069,6 +6281,15 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           ? `<button type="button" class="ds-step ${step4Done ? 'is-done' : ''}" data-bind-schedule="${h(t.id)}"><b>${step4Done ? '✓' : '4'}</b><span>建任务写稿</span></button>`
           : `<div class="ds-step"><b>4</b><span>建任务写稿</span></div>`}
       </div>
+      ${(() => {
+        const curTask = _activeTaskForTopic(t?.id || '', m.id || '');
+        if (!curTask) return '';
+        const { hasPct, pct, text } = _progHtmlForTask(curTask);
+        return `<div id="dsInlineProg" class="ds-inline-prog" data-topic-id="${h(t?.id || '')}" data-mat-id="${h(m.id || '')}">
+          <div class="ds-inline-prog-top"><span data-dsp-text>${h(text)}</span><span data-dsp-pct>${hasPct ? `${pct}%` : '执行中'}</span></div>
+          <div class="ds-prog-bar"><div class="ds-prog-fill${hasPct ? '' : ' is-indet'}"${hasPct ? ` style="width:${pct}%"` : ''}></div></div>
+        </div>`;
+      })()}
     </div>
 
     <div class="card" id="ds-sec-video">
@@ -7923,7 +8144,7 @@ function showCollectModal(collectedAt = '') {
     } catch (err) {
       toast(err.message || '启动采集失败', 4200, 'error');
     } finally {
-      metricsRefreshing = false;
+      _syncBusyFlagsFromLiveTasks();
       renderHeader();
     }
   });
@@ -9886,10 +10107,10 @@ document.addEventListener('click', async e => {
       render();
       try {
         const res = await post('/api/topics/dissect-all', { id: tid, bm_id: bmId, force });
-        if (res.task_id) await pollTask(res.task_id, '一键拆解爆款');
+        if (res.task_id) await pollTask(res.task_id, '一键拆解');
         dissectTranscriptView = 'clean';
       } finally {
-        dissectingAllId = '';
+        _syncBusyFlagsFromLiveTasks();
         render();
       }
       return;
@@ -9903,7 +10124,7 @@ document.addEventListener('click', async e => {
         const res = await post('/api/topics/dissect-report', { id: tid, bm_id: bmId });
         if (res.task_id) await pollTask(res.task_id, '口播与结构分析');
       } finally {
-        reportingTopicId = '';
+        _syncBusyFlagsFromLiveTasks();
         render();
       }
       return;
@@ -10106,7 +10327,7 @@ document.addEventListener('click', async e => {
         const res = await post('/api/dissect/download', { topic_id: tid, force: false });
         if (res.task_id) await pollTask(res.task_id, '下载原视频与封面');
       } finally {
-        downloadingTopicId = '';
+        _syncBusyFlagsFromLiveTasks();
         render();
       }
       return;
@@ -10125,7 +10346,7 @@ document.addEventListener('click', async e => {
         dissectTranscriptView = 'clean';
         expandedStudyIds.add(mid);
       } finally {
-        extractingMatId = '';
+        _syncBusyFlagsFromLiveTasks();
         render();
         if ($('modal')?.open && studyModalMatId === mid) openStudyContentModal(mid);
       }

@@ -1240,6 +1240,21 @@ class DissectAndTranscribeTests(unittest.TestCase):
             finally:
                 st.close()
 
+    def test_recent_tasks_always_includes_active(self):
+        with tempfile.TemporaryDirectory() as td:
+            mgr = jobs.Jobs(Path(td))
+            with mgr.lock:
+                mgr.tasks["active:1"] = {"id": "active:1", "kind": "dissect_pipeline", "status": "running", "progress": "拆解中", "progress_pct": 48, "payload": {"topic_id": "t1"}}
+                mgr.active["fp-active"] = "active:1"
+                mgr.task_order.append("active:1")
+                for i in range(25):
+                    tid = f"done:{i}"
+                    mgr.tasks[tid] = {"id": tid, "kind": "extract", "status": "success", "progress": "已完成", "payload": {}}
+                    mgr.task_order.insert(0, tid)
+            rows = mgr.recent_tasks(limit=20)
+            self.assertEqual(rows[0]["id"], "active:1")
+            self.assertEqual(rows[0]["progress_pct"], 48)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
