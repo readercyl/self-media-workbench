@@ -3287,9 +3287,25 @@ function renderMaterialStageBtn(mId, stageMap, { compact = false, addLabel = '+ 
   return `<button type="button" class="btn btn-sm ${st.cls}" data-add-topic="${h(mId)}" title="${h(st.tip)}">${h(text)}</button>`;
 }
 
+function isTopicCtxDissecting(x) {
+  return (Boolean(x?.topic?.need_dissect) || x?.topic?.decision === 'dissecting') && !_isDissectArchived(x);
+}
+
+function buildActiveDissectMatSet() {
+  const out = new Set();
+  for (const x of buildTopicContexts()) {
+    if (!isTopicCtxDissecting(x)) continue;
+    for (const rid of (x.topic?.references || [])) {
+      if (rid) out.add(rid);
+    }
+  }
+  return out;
+}
+
 function renderGalleryPagerAndBody() {
   const { list, shown, totalP } = buildGalleryData();
   const stageMap = buildMaterialStageMap();
+  const dissectMatSet = buildActiveDissectMatSet();
   const profileMaps = buildTokenizedProfileMaps();
 
   const pagerInfo = `<span class="card-note">第 ${radarPage}/${totalP} 页 · 共 ${list.length} 条</span>
@@ -3324,7 +3340,7 @@ function renderGalleryPagerAndBody() {
                 <td>
                   <div class="mt-actions is-stack">
                     ${renderMaterialStageBtn(m.id, stageMap)}
-                    <button type="button" class="btn btn-sm" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
+                    <button type="button" class="btn btn-sm${dissectMatSet.has(m.id) ? ' is-dissecting' : ''}" data-dissect-material="${h(m.id)}" title="${dissectMatSet.has(m.id) ? '已在爆款拆解队列中，点击直接打开' : '加入爆款拆解并打开视频分析台'}">${dissectMatSet.has(m.id) ? '拆解中' : '拆解'}</button>
                     <button class="${inStudy ? 'is-study' : 'is-learn-btn'}" data-toggle-study="${h(m.id)}" title="${inStudy ? '再次点击移出学习素材' : '不加入选题，加入「学习素材」学习内容'}">${inStudy ? '✓ 已入学习' : '+ 加入学习'}</button>
                     <button class="del-btn" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}">删除</button>
                   </div>
@@ -3339,7 +3355,7 @@ function renderGalleryPagerAndBody() {
           const canPlay = Boolean(materialVideoCandidates(m).urls.length);
           const footHtml = `
             <button type="button" class="is-play is-ico" data-play-material="${h(m.id)}" ${canPlay ? 'title="看视频" aria-label="看视频"' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看" aria-label="暂无视频直链"'}>▶</button>
-            <button type="button" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
+            <button type="button" class="${dissectMatSet.has(m.id) ? 'is-dissecting' : ''}" data-dissect-material="${h(m.id)}" title="${dissectMatSet.has(m.id) ? '已在爆款拆解队列中，点击直接打开' : '加入爆款拆解并打开视频分析台'}">${dissectMatSet.has(m.id) ? '拆解中' : '拆解'}</button>
             ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题' })}
             <button type="button" class="copy-ico-btn is-ico" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI" aria-label="复制对标编号">${ICO_COPY}</button>
             <button type="button" class="del-btn is-ico" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}" title="删除" aria-label="删除">×</button>`;
@@ -3441,6 +3457,7 @@ function renderBenchmarks() {
     function renderStudyPagerAndBody() {
       const { list, shown, totalP } = buildStudyData();
       const stageMap = buildMaterialStageMap();
+      const dissectMatSet = buildActiveDissectMatSet();
       const profileMaps = buildTokenizedProfileMaps();
       const pagerInfo = `<span class="card-note">第 ${studyPage}/${totalP} 页 · 共 ${list.length} 条</span>
         <button class="btn btn-sm" data-spage="${studyPage - 1}" ${studyPage <= 1 ? 'disabled' : ''}>上一页</button>
@@ -3482,7 +3499,7 @@ function renderBenchmarks() {
                     <td>
                       <div class="mt-actions is-stack">
                         <button class="is-study" data-toggle-study="${h(m.id)}" title="移出学习素材">移出学习</button>
-                        <button type="button" class="btn btn-sm" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
+                        <button type="button" class="btn btn-sm${dissectMatSet.has(m.id) ? ' is-dissecting' : ''}" data-dissect-material="${h(m.id)}" title="${dissectMatSet.has(m.id) ? '已在爆款拆解队列中，点击直接打开' : '加入爆款拆解并打开视频分析台'}">${dissectMatSet.has(m.id) ? '拆解中' : '拆解'}</button>
                         ${renderMaterialStageBtn(m.id, stageMap, { addLabel: '+ 转入选题', addTip: '转为选题并加入选题库' })}
                       </div>
                     </td>
@@ -3498,7 +3515,7 @@ function renderBenchmarks() {
               const footHtml = `
                 <button type="button" class="is-play is-ico" data-play-material="${h(m.id)}" ${canPlay ? 'title="看视频" aria-label="看视频"' : 'disabled title="暂无视频直链，请点「原帖 ↗」查看" aria-label="暂无视频直链"'}>▶</button>
                 <button type="button" class="is-learn-btn" data-open-study-content="${h(m.id)}" title="查看笔记正文与语音逐字稿">内容</button>
-                <button type="button" data-dissect-material="${h(m.id)}" title="加入爆款拆解并打开视频分析台">拆解</button>
+                <button type="button" class="${dissectMatSet.has(m.id) ? 'is-dissecting' : ''}" data-dissect-material="${h(m.id)}" title="${dissectMatSet.has(m.id) ? '已在爆款拆解队列中，点击直接打开' : '加入爆款拆解并打开视频分析台'}">${dissectMatSet.has(m.id) ? '拆解中' : '拆解'}</button>
                 ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题', addTip: '转为选题并加入选题库' })}
                 <button type="button" class="is-study is-ico" data-toggle-study="${h(m.id)}" title="移出学习素材" aria-label="移出学习素材">×</button>`;
               return renderMaterialCardShell(m, profileMaps, { footHtml, picked: stageMap.has(m.id) });
@@ -4637,6 +4654,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
         };
         const canSplit = !isUsed && g.nk !== '__none__' && g.items.length >= 2 && g.items.some(x => !x.matchedEp && x.topic?.decision !== 'confirmed');
         const hasMatInGroup = g.items.some(x => x.m0?.id);
+        const isGroupDissecting = g.items.some(x => x.m0?.id && isTopicCtxDissecting(x));
         return `<div class="tlib-kw-group">
           <div class="tlib-kw-row-3">
             <div class="tlib-kw-col-name">
@@ -4698,7 +4716,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             </div>
             <div class="tlib-kw-col-time" title="${h(g.latestTs && !Number.isNaN(new Date(g.latestTs).getTime()) ? new Date(g.latestTs).toLocaleString('zh-CN', { hour12: false }) : '')}">${h(fmtCheckTime(g.latestTs) || '—')}</div>
             <div class="tlib-kw-col-ops">
-              ${(!isUsed && g.nk !== '__none__') ? `${hasMatInGroup ? `<button type="button" class="btn btn-sm" data-dissect-kw-group="${h(g.nk)}" title="打开爆款拆解台分析视频">拆解</button>` : ''}<button type="button" class="btn btn-sm" data-derive-kw-group="${h(g.nk)}" title="基于素材衍生新的独立子选题">衍生</button>${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
+              ${(!isUsed && g.nk !== '__none__') ? `${hasMatInGroup ? `<button type="button" class="btn btn-sm${isGroupDissecting ? ' is-dissecting' : ''}" data-dissect-kw-group="${h(g.nk)}" title="${isGroupDissecting ? '已在爆款拆解队列中，点击直接打开' : '打开爆款拆解台分析视频'}">${isGroupDissecting ? '拆解中' : '拆解'}</button>` : ''}<button type="button" class="btn btn-sm" data-derive-kw-group="${h(g.nk)}" title="基于素材衍生新的独立子选题">衍生</button>${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
             </div>
           </div>
         </div>`;
@@ -4895,7 +4913,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                   ${renderTopicKwPill(t)}
                   <div class="mt-actions is-stack">
                     <button type="button" class="${x.matchedEp ? 'is-scheduled' : 'is-add'}" data-bind-schedule="${h(t.id)}">${x.matchedEp ? '改任务' : '→ 建任务'}</button>
-                    ${m.id ? `<button type="button" class="btn btn-sm" data-dissect-topic="${h(t.id)}" title="打开爆款拆解台分析视频">拆解</button>` : ''}
+                    ${m.id ? `<button type="button" class="btn btn-sm${isTopicCtxDissecting(x) ? ' is-dissecting' : ''}" data-dissect-topic="${h(t.id)}" title="${isTopicCtxDissecting(x) ? '已在爆款拆解队列中，点击直接打开' : '打开爆款拆解台分析视频'}">${isTopicCtxDissecting(x) ? '拆解中' : '拆解'}</button>` : ''}
                     <button type="button" class="btn btn-sm" data-derive-topic="${h(t.id)}" title="基于此素材再衍生独立子选题">衍生</button>
                     <button type="button" class="del-btn" data-topic-del="${h(t.id)}">移出</button>
                   </div>
