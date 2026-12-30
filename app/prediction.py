@@ -22,6 +22,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -524,10 +525,10 @@ def heuristic_semantic_features(title: str, body: str, hashtags: List[str], scri
     }
 
 
-def score_semantic_with_llm(title: str, body: str, hashtags: List[str], script_text: str, phys: Dict[str, float], builder: str = "codebuddy") -> Optional[Dict[str, float]]:
-    """Strict content-only LLM feature scoring (no follower count, no account history, no past outcomes)."""
+def _score_semantic_with_llm_ex(title: str, body: str, hashtags: List[str], script_text: str, phys: Dict[str, float], builder: str = "codebuddy") -> Tuple[Optional[Dict[str, float]], str]:
+    """Strict content-only LLM feature scoring returning (scores_or_none, error_message)."""
     if engines is None:
-        return None
+        return None, "engines 模块不可用"
     schema = {
         "type": "object",
         "additionalProperties": False,
@@ -582,9 +583,18 @@ def score_semantic_with_llm(title: str, body: str, hashtags: List[str], script_t
     try:
         with tempfile.TemporaryDirectory(prefix="qc-pred-feat-") as tmp:
             res = engines.run(builder, prompt, schema, Path(tmp), timeout=90)
-        return {k: round(float(max(0.0, min(1.0, res[k]))), 3) for k in schema["required"]}
-    except Exception:
-        return None
+        return {k: round(float(max(0.0, min(1.0, res[k]))), 3) for k in schema["required"]}, ""
+    except Exception as exc:
+        err = engines.safe_error(str(exc)) if hasattr(engines, "safe_error") else str(exc)
+        err = (err or type(exc).__name__)[:240]
+        print(f"[prediction] semantic LLM scoring failed ({builder}): {err}", file=sys.stderr)
+        return None, err
+
+
+def score_semantic_with_llm(title: str, body: str, hashtags: List[str], script_text: str, phys: Dict[str, float], builder: str = "codebuddy") -> Optional[Dict[str, float]]:
+    """Strict content-only LLM feature scoring (no follower count, no account history, no past outcomes)."""
+    scores, _ = _score_semantic_with_llm_ex(title, body, hashtags, script_text, phys, builder=builder)
+    return scores
 
 
 def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = False, builder: str = "codebuddy", existing_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -599,6 +609,7 @@ def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = Fal
     # Shared zero-leakage physical normalization (matches heuristic_semantic_features & public_pretrain)
     vis_motion_norm, speech_energy_norm = normalize_physical_features(phys)
 
+    semantic_error = ""
     if existing_override and isinstance(existing_override.get("features"), dict):
         feats = {k: round(float(existing_override["features"].get(k, 0.5)), 3) for k in FEATURE_NAMES}
         feats["visual_motion_norm"] = vis_motion_norm
@@ -609,15 +620,16 @@ def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = Fal
         feats = heuristic_semantic_features(txt["title"], txt["body"], txt["hashtags"], txt["script_text"], phys)
         source = "heuristic_physical"
         if use_llm:
-            sem = score_semantic_with_llm(txt["title"], txt["body"], txt["hashtags"], txt["script_text"], phys, builder=builder)
+            sem, semantic_error = _score_semantic_with_llm_ex(txt["title"], txt["body"], txt["hashtags"], txt["script_text"], phys, builder=builder)
             if sem:
                 feats.update(sem)
                 source = "llm_content_only"
+                semantic_error = ""
         feats["visual_motion_norm"] = vis_motion_norm
         feats["speech_energy_norm"] = speech_energy_norm
         feats["pace_sweet_spot"] = compute_pace_sweet_spot(phys["duration_sec"], feats["speech_energy_norm"])
 
-    return {
+    doc: Dict[str, Any] = {
         "video_id": video_id,
         "folder_name": ep_dir.name,
         "title": txt["title"],
@@ -630,6 +642,9 @@ def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = Fal
         "source": source,
         "extracted_at": now_iso(),
     }
+    if semantic_error:
+        doc["semantic_error"] = semantic_error
+    return doc
 
 
 # ---------------- Metrics DB Reader (Strictly Used ONLY After Lock / For Training Targets) ----------------
@@ -1309,19 +1324,45 @@ def run_incremental_training(data_root: Path) -> Dict[str, Any]:
     _save_model_snapshot(pdir, prev_model)
     ver = _next_version(prev_ver, bump_kind="patch", mature_xhs_cnt=mature_xhs_cnt)
 
+    final_loo = run_loo_cv(train_items, fnames, lam, pprof, public_priors=pub_priors)
+    final_wf = run_walk_forward(train_items, fnames, lam, pprof, public_priors=pub_priors)
+    final_ins = run_in_sample(train_items, fnames, lam, pprof, public_priors=pub_priors)
+    prev_report = _load_json(pdir / "training_report.json", {})
+    prev_rounds = prev_report.get("rounds") or []
+    rounds_count = len(prev_rounds) or int((prev_model.get("metrics_summary") or {}).get("rounds_count") or 0)
+
     final_model = fit_full_model(train_items, fnames, lam, pprof, version=ver, public_priors=pub_priors)
     final_model["selected_subset"] = sname
     final_model["train_mode"] = "incremental_72h"
     final_model["prev_version"] = prev_ver
     final_model["calibrated_data_sig"] = _mature_data_sig(actuals_all)
     final_model["metrics_summary"] = {
-        **(prev_model.get("metrics_summary") or {}),
+        "walk_forward": final_wf["metrics"],
+        "loo_cv": final_loo["metrics"],
+        "in_sample_ref": final_ins["metrics"],
+        "loo_loss": final_loo["oos_loss"],
+        "wf_loss": final_wf["oos_loss"],
+        "in_sample_loss": final_ins["in_sample_loss"],
         "calibrated_xhs_count": mature_xhs_cnt,
         "mature_video_count": len(train_items),
+        "rounds_count": rounds_count,
         "incremental_from": prev_ver,
     }
+    updated_report = {
+        **prev_report,
+        "generated_at": now_iso(),
+        "rounds_generated_at": prev_report.get("rounds_generated_at") or prev_report.get("generated_at") or "",
+        "model_version": ver,
+        "train_mode": "incremental_72h",
+        "winner": prev_report.get("winner") or {"subset": sname, "features": fnames, "lam": lam, "prior_profile": pprof, "loo_loss": final_loo["oos_loss"]},
+        "rounds": prev_rounds,
+        "walk_forward": final_wf,
+        "loo_cv": final_loo,
+        "in_sample": final_ins,
+    }
     _save_json(pdir / "model_state.json", final_model)
-    return {"model": final_model, "report": {"winner": {"subset": sname, "features": fnames, "lam": lam, "prior_profile": pprof}}}
+    _save_json(pdir / "training_report.json", updated_report)
+    return {"model": final_model, "report": updated_report}
 
 
 def run_full_training_experiment(data_root: Path, bump_version: bool = False, refresh_prospective: bool = False) -> Dict[str, Any]:
@@ -1651,12 +1692,18 @@ def auto_calibrate_from_metrics(data_root: Path) -> Dict[str, Any]:
     if not actuals_all:
         return {"status": "skipped", "reason": "no actuals in workbench.db"}
     # Ensure every mature video in workbench.db has content-only features extracted
+    cfg = _load_json(data_root / "config.json", {})
+    builder = str(cfg.get("builder") or "codebuddy").strip() or "codebuddy"
     newly_featured: List[str] = []
+    semantic_errors: Dict[str, str] = {}
     for vid, acts in sorted(actuals_all.items(), key=lambda kv: _video_num(kv[0])):
         if any((acts.get(p) or {}).get("mature_72h") for p in PLATFORMS) and vid not in feat_store:
             try:
-                feat_store[vid] = extract_episode_features(data_root, vid, use_llm=True)
+                fdoc = extract_episode_features(data_root, vid, use_llm=True, builder=builder)
+                feat_store[vid] = fdoc
                 newly_featured.append(vid)
+                if fdoc.get("semantic_error"):
+                    semantic_errors[vid] = str(fdoc["semantic_error"])
             except Exception:
                 pass
     if newly_featured:
@@ -1716,7 +1763,7 @@ def auto_calibrate_from_metrics(data_root: Path) -> Dict[str, Any]:
         else:
             res = run_full_training_experiment(data_root, bump_version=bool(prev_model.get("platforms")), refresh_prospective=False)
             tmode = "full_rescreen"
-        return {
+        out_res: Dict[str, Any] = {
             "status": "calibrated",
             "train_mode": tmode,
             "newly_72h_videos": newly_72h_vids,
@@ -1727,7 +1774,13 @@ def auto_calibrate_from_metrics(data_root: Path) -> Dict[str, Any]:
             "winner": res["report"]["winner"]["subset"],
             "updated_obs": updated_obs,
         }
-    return {"status": "up_to_date", "changed_videos": [], "newly_72h_videos": [], "updated_obs": updated_obs}
+        if semantic_errors:
+            out_res["semantic_errors"] = semantic_errors
+        return out_res
+    up_res: Dict[str, Any] = {"status": "up_to_date", "changed_videos": [], "newly_72h_videos": [], "updated_obs": updated_obs}
+    if semantic_errors:
+        up_res["semantic_errors"] = semantic_errors
+    return up_res
 
 
 def _file_sig(path: Path):
@@ -1783,7 +1836,7 @@ def _compact_predictions(preds: Dict[str, Any]) -> Dict[str, Any]:
 
 def _compact_metrics_summary(ms: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
-    for k in ("loo_loss", "wf_loss"):
+    for k in ("loo_loss", "wf_loss", "calibrated_xhs_count", "mature_video_count", "rounds_count", "incremental_from"):
         if k in ms:
             out[k] = ms[k]
     for sec in ("walk_forward", "loo_cv"):
@@ -1883,6 +1936,7 @@ def get_ui_payload(data_root: Path, compact: bool = True) -> Dict[str, Any]:
                 "has_body": d.get("has_body", False),
                 "physical": ({"duration_sec": (d.get("physical") or {}).get("duration_sec")} if compact else (d.get("physical") or {})),
                 "features": d.get("features") or {},
+                **({"semantic_error": d["semantic_error"]} if d.get("semantic_error") else {}),
             }
             for vid, d in feats.items()
         },

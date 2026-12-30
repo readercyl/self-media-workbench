@@ -515,6 +515,98 @@ class PredictionAndAutoresearchTests(unittest.TestCase):
             res = prediction.predict_episode(data_root, "视频1", force=True, use_llm=False, overwrite_backtest=False)
             self.assertEqual(res.get("sentinel"), "keep")
 
+    def test_compact_metrics_summary_preserves_counts(self):
+        ms = {
+            "loo_loss": 0.55,
+            "wf_loss": 0.61,
+            "calibrated_xhs_count": 11,
+            "mature_video_count": 12,
+            "rounds_count": 12,
+            "incremental_from": "v0.10.2",
+            "loo_cv": {"by_platform": {"xhs": {"n": 11}}, "sub_metrics": {"xhs": {}}},
+            "walk_forward": {"by_platform": {"xhs": {"n": 11}}, "sub_metrics": {"xhs": {}}},
+        }
+        compact = prediction._compact_metrics_summary(ms)
+        self.assertEqual(compact["mature_video_count"], 12)
+        self.assertEqual(compact["rounds_count"], 12)
+        self.assertEqual(compact["calibrated_xhs_count"], 11)
+        self.assertEqual(compact["incremental_from"], "v0.10.2")
+        self.assertNotIn("sub_metrics", compact["loo_cv"])
+        self.assertNotIn("sub_metrics", compact["walk_forward"])
+
+    def test_incremental_training_recomputes_eval_and_report(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            data_root = ws / "数据"
+            data_root.mkdir(parents=True)
+            db_path = data_root / "workbench.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute(
+                "CREATE TABLE video_daily_metrics ("
+                "video_id TEXT, platform TEXT, date TEXT, age_hours REAL, "
+                "views REAL, likes REAL, favs REAL, comments REAL, shares REAL, net_fans REAL, "
+                "ctr_pct REAL, exit2s_pct REAL, finish5s_pct REAL, exit3s_pct REAL, "
+                "social_spread_pct REAL, completion_rate_pct REAL, purity_grade TEXT, metrics_json TEXT)"
+            )
+            feats = {}
+            for i in range(1, 5):
+                vid = f"视频{i}"
+                feats[vid] = {"features": {k: round(0.3 + 0.1 * i, 2) for k in prediction.FEATURE_NAMES}, "source": "llm_content_only"}
+                conn.execute(
+                    "INSERT INTO video_daily_metrics VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (vid, "xhs", f"2026-12-0{i}", 75.0, 500 + i * 200, 10 + i * 5, 15 + i * 4, 2, 1, i, 4.0, 45.0, 25.0, None, None, None, "", json.dumps({"interaction_rate_pct": 5.0})),
+                )
+            conn.commit()
+            conn.close()
+
+            pdir = prediction.pred_dir(data_root)
+            (pdir / "features.json").write_text(json.dumps(feats), encoding="utf-8")
+            prev_model = prediction.fit_full_model(
+                [(f"视频{i}", feats[f"视频{i}"]["features"], {"xhs": {"mature_72h": True, "h72": {"views": 500 + i * 200}}}) for i in range(1, 4)],
+                prediction.FEATURE_SUBSETS["visual_core_7"], 1.8, "v0_general", version="v0.4.0",
+            )
+            prev_model["selected_subset"] = "visual_core_7"
+            prev_model["metrics_summary"] = {"loo_cv": {"by_platform": {"xhs": {"n": 2}}}, "mature_video_count": 2, "rounds_count": 2}
+            (pdir / "model_state.json").write_text(json.dumps(prev_model), encoding="utf-8")
+            (pdir / "training_report.json").write_text(json.dumps({
+                "generated_at": "2026-12-01T00:00:00+08:00",
+                "model_version": "v0.4.0",
+                "winner": {"subset": "visual_core_7"},
+                "rounds": [{"round": "R1", "verdict": "KEEP"}, {"round": "R2", "verdict": "DISCARD"}],
+            }), encoding="utf-8")
+            locked = {"视频4": {"video_id": "视频4", "mode": "prospective_locked", "calibrated": False, "sentinel": "keep"}}
+            (pdir / "predictions.json").write_text(json.dumps(locked), encoding="utf-8")
+
+            res = prediction.run_incremental_training(data_root)
+            mdl = res["model"]
+            self.assertEqual(mdl["version"], "v0.4.1")
+            self.assertEqual(mdl["metrics_summary"]["mature_video_count"], 4)
+            self.assertEqual(mdl["metrics_summary"]["rounds_count"], 2)
+            self.assertEqual(mdl["metrics_summary"]["loo_cv"]["by_platform"]["xhs"]["n"], 4)
+            self.assertEqual(mdl["metrics_summary"]["walk_forward"]["by_platform"]["xhs"]["n"], 4)
+            rep = json.loads((pdir / "training_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(rep["model_version"], "v0.4.1")
+            self.assertEqual(rep["rounds_generated_at"], "2026-12-01T00:00:00+08:00")
+            self.assertEqual(len(rep["rounds"]), 2)
+            self.assertEqual(rep["loo_cv"]["metrics"]["by_platform"]["xhs"]["n"], 4)
+            preds_after = json.loads((pdir / "predictions.json").read_text(encoding="utf-8"))
+            self.assertEqual(preds_after["视频4"]["sentinel"], "keep")
+
+    def test_extract_episode_features_records_semantic_error(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            data_root = ws / "数据"
+            data_root.mkdir(parents=True)
+            ep_dir = ws / "生产中" / "视频99-12.30-测试"
+            ep_dir.mkdir(parents=True)
+            (ep_dir / "口播稿.md").write_text("# 标题\n测试口播", encoding="utf-8")
+            with mock.patch.object(prediction.engines, "run", side_effect=ValueError("401 Authentication required")):
+                fdoc = prediction.extract_episode_features(data_root, "视频99", use_llm=True, builder="codebuddy")
+            self.assertEqual(fdoc["source"], "heuristic_physical")
+            self.assertIn("401", fdoc.get("semantic_error", ""))
+
     def test_autoresearch_handles_null_delta_5(self):
         dash = {
             "account_summary": {"xhs": {"home_views_7d": "1,200"}},
