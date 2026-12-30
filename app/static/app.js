@@ -6080,7 +6080,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${hasVid ? `<button type="button" class="btn btn-sm" data-run-dissect="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" ${busyCut ? 'disabled' : ''}>${busyCut ? '⏳ 切片中…' : (hasCut ? '↻ 重切 3s' : '⚡ 切 3s 帧')}</button>` : ''}
-          ${hasVid ? `<button type="button" class="btn btn-sm" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}">全屏观看</button>` : ''}
+          ${hasVid ? `<button type="button" class="btn btn-sm" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}">放大播放</button>` : ''}
           ${!hasVid && t && m.id ? `<button type="button" class="btn btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : '📥 下载原片'}</button>` : ''}
           ${!hasVid ? `<label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>` : ''}
         </div>
@@ -6097,6 +6097,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           <div class="ds-media-tile">
             <div class="ds-media-box">
               <video controls preload="metadata" playsinline src="${h(bm.video_url)}#t=0.1"></video>
+              <button type="button" class="ds-zoom-btn" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" title="弹窗放大播放" aria-label="弹窗放大播放">${ICO_FS}</button>
             </div>
             <span class="ds-media-cap">原片${meta.duration_sec ? ` · ${Number(meta.duration_sec).toFixed(1)}s` : ''}</span>
           </div>
@@ -9001,8 +9002,8 @@ function openBenchmarkVideoModal(bmId, topicId = '', opts = {}) {
   const tp = topicId ? (state?.topics || []).find(t => t.id === topicId) : null;
   openVideoModal({
     title: `${tp?.title || bm.title} · 对标原片`,
-    videoUrl: bm.video_url,
-    poster: bm.cover_url || '',
+    videoUrl: `${bm.video_url}#t=0.05`,
+    poster: '',
     sourceKey: 'bm',
     showSafeZone: false,
     isLandscape: Boolean(bm.meta?.width && bm.meta?.height && bm.meta.width > bm.meta.height),
