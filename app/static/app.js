@@ -530,6 +530,17 @@ let impClassifyTimer = null;
 let impClassifySeq = 0;
 let topicSub = ['library', 'dissect', 'cocreate', 'used', 'compare'].includes(savedUI.topicSub) ? savedUI.topicSub : 'library';
 let compareEpFilter = savedUI.compareEpFilter || 'all';
+let compareDdOpen = false;
+function _closeCompareDd() {
+  if (!compareDdOpen) return;
+  compareDdOpen = false;
+  const wrap = document.querySelector('.cmp-dd');
+  if (wrap) {
+    wrap.classList.remove('is-open');
+    const btn = wrap.querySelector('.cmp-dd-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+}
 let topicPoolMode = ['keywords', 'library'].includes(savedUI.topicPoolMode) ? savedUI.topicPoolMode : 'keywords';
 let activeCocreateId = savedUI.activeCocreateId || '';
 let ccPoolQuery = '';
@@ -6001,9 +6012,25 @@ function renderTopics() {
           .filter(_isScheduledOrPublished)
           .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
         const curVal = (compareEpFilter !== 'all' && cmpEps.some(x => x.video_id === compareEpFilter)) ? compareEpFilter : 'all';
-        const opts = [`<option value="all"${curVal === 'all' ? ' selected' : ''}>全部（${cmpEps.length}）</option>`]
-          .concat(cmpEps.map(ep => `<option value="${h(ep.video_id)}"${curVal === ep.video_id ? ' selected' : ''}>${h(ep.video_id)}</option>`)).join('');
-        return `<select id="compareEpSelect" class="sel-pill" aria-label="选择期次" style="min-width:120px;padding:6px 32px 6px 14px;font-size:var(--fs-body);font-weight:var(--fw-medium)">${opts}</select>`;
+        const triggerLbl = curVal === 'all' ? `全部（${cmpEps.length}）` : curVal;
+        const itemsHtml = [
+          `<button type="button" class="cmp-dd-item${curVal === 'all' ? ' is-active' : ''}" role="option" aria-selected="${curVal === 'all'}" data-compare-pick="all">
+            <span class="cmp-dd-id">全部</span><span class="cmp-dd-t">${cmpEps.length} 期</span>${curVal === 'all' ? '<span class="cmp-dd-ck">✓</span>' : ''}
+          </button>`
+        ].concat(cmpEps.map(ep => {
+          const t = String(ep.publish_title || ep.short_title || ep.folder_name || '');
+          const act = curVal === ep.video_id;
+          return `<button type="button" class="cmp-dd-item${act ? ' is-active' : ''}" role="option" aria-selected="${act}" data-compare-pick="${h(ep.video_id)}" title="${h(`${ep.video_id} · ${t}`)}">
+            <span class="cmp-dd-id">${h(ep.video_id)}</span><span class="cmp-dd-t">${h(t)}</span>${act ? '<span class="cmp-dd-ck">✓</span>' : ''}
+          </button>`;
+        })).join('');
+        return `<div class="cmp-dd${compareDdOpen ? ' is-open' : ''}">
+          <button type="button" class="cmp-dd-btn" data-action="toggle-compare-dd" aria-haspopup="listbox" aria-expanded="${compareDdOpen}">
+            <span>${h(triggerLbl)}</span>
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+          </button>
+          <div class="cmp-dd-menu" role="listbox" aria-label="选择期次">${itemsHtml}</div>
+        </div>`;
       })() : ''}
     </div>
     ${topicSub === 'compare' ? (() => {
@@ -10540,6 +10567,19 @@ document.addEventListener('click', async e => {
         await loadState();
         return toast(`已立项：${d?.created?.video_id || ''} · ${d?.created?.folder_name || ''}`);
       }
+      case 'toggle-compare-dd': {
+        compareDdOpen = !compareDdOpen;
+        const wrap = btn.closest('.cmp-dd');
+        if (wrap) {
+          wrap.classList.toggle('is-open', compareDdOpen);
+          btn.setAttribute('aria-expanded', String(compareDdOpen));
+          if (compareDdOpen) {
+            const act = wrap.querySelector('.cmp-dd-item.is-active');
+            if (act) act.scrollIntoView({ block: 'nearest' });
+          }
+        }
+        return;
+      }
       case 'open-pred-model': return showPredModelModal();
       case 'pred-retrain':
       case 'pred-retrain-refresh': {
@@ -11172,12 +11212,6 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
-  if (e.target.id === 'compareEpSelect') {
-    compareEpFilter = e.target.value || 'all';
-    saveUIState();
-    render();
-    return;
-  }
   if (e.target.id === 'bmFileInput') {
     const file = e.target.files?.[0];
     if (file) {
@@ -11524,8 +11558,23 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) probeServerHealth({ reloadOnRecover: true });
 });
 
+document.addEventListener('click', e => {
+  const pick = e.target.closest?.('[data-compare-pick]');
+  if (pick) {
+    compareEpFilter = pick.dataset.comparePick || 'all';
+    compareDdOpen = false;
+    saveUIState();
+    render();
+    return;
+  }
+  if (compareDdOpen && !e.target.closest?.('.cmp-dd')) {
+    _closeCompareDd();
+  }
+});
+
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
+    if (compareDdOpen) _closeCompareDd();
     if ($('pubTimePop')) _closePubTimePop();
     if ($('pubErrPop')) _closePubErrPop();
   }
