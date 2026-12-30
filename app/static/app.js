@@ -4230,6 +4230,124 @@ function showEditTopicKwModal(tid) {
   }
 }
 
+function showSplitTopicGroupModal(nk) {
+  const info = window.__kwVariantsMap?.[nk];
+  if (!info || !Array.isArray(info.topicIds) || info.topicIds.length < 2) return;
+  const ctxMap = new Map(buildTopicContexts().map(x => [x.topic.id, x]));
+  const rows = info.topicIds.map(id => ctxMap.get(id)).filter(Boolean);
+  if (rows.length < 2) return;
+  const baseLabel = _normalizeKwCasing(info.label || info.raws?.[0] || '');
+  openModal(`
+    <div class="modal-head"><h3>拆分选题「${h(baseLabel)}」</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-field">
+      <span class="card-note">给想分开的素材改个选题名即可（未改动的不变）</span>
+      <div class="split-topic-list" id="splitTopicList">
+        ${rows.map(x => {
+          const t = x.topic;
+          const m = x.m0 || {};
+          const isLocked = Boolean(x.matchedEp || t.decision === 'confirmed');
+          const pairs = _topicKwPairs(t);
+          const otherKws = pairs.filter(p => p.nk !== nk).map(p => p.raw).filter(Boolean);
+          const dur = m.id ? materialDurText(m) : (m.duration_text || '');
+          const title = t.title || m.title || '无标题';
+          return `<div class="split-topic-row${isLocked ? ' is-locked' : ''}">
+            <div class="split-topic-media">
+              ${m.id ? renderCoverBox(m.cover_url, 'tlib-kw-cover', title) : `<span class="tag blue">自创</span>`}
+              <div class="split-topic-info">
+                <div class="split-topic-title" title="${h(title)}">${h(title)}</div>
+                <div class="split-topic-meta">
+                  ${m.author ? `<span>${h(m.author)}</span>` : ''}
+                  ${dur ? `<span class="mt-dur-pill">${h(dur)}</span>` : ''}
+                  ${otherKws.length ? `<span class="tag tag-xs">另含：${h(otherKws.join(' / '))}</span>` : ''}
+                  ${isLocked ? `<span class="tag tag-xs red">已排期，不可拆分</span>` : ''}
+                </div>
+              </div>
+            </div>
+            <input type="text" class="split-topic-in" data-split-tid="${h(t.id)}" value="${h(baseLabel)}" maxlength="80" autocomplete="off"${isLocked ? ' disabled' : ''}>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" data-action="close-modal">取消</button>
+      <button type="button" class="btn btn-dark" id="confirmSplitTopicBtn">确认拆分</button>
+    </div>
+  `);
+  const inputs = [...document.querySelectorAll('#splitTopicList .split-topic-in:not(:disabled)')];
+  const okBtn = $('confirmSplitTopicBtn');
+  if (inputs[0]) {
+    inputs[0].focus();
+    inputs[0].select();
+  }
+  inputs.forEach((inp, idx) => {
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        if (inputs[idx + 1]) {
+          inputs[idx + 1].focus();
+          inputs[idx + 1].select();
+        } else {
+          okBtn?.click();
+        }
+      }
+    });
+  });
+  if (okBtn) okBtn.onclick = async () => {
+    const updates = [];
+    for (const inp of inputs) {
+      const tid = inp.dataset.splitTid || '';
+      const nextVal = inp.value.replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!nextVal) {
+        inp.focus();
+        return toast('选题不能为空（要移出请用「删除」）');
+      }
+      if (nextVal === baseLabel) continue;
+      const x = ctxMap.get(tid);
+      if (!x) continue;
+      const t = x.topic;
+      const pairs = _topicKwPairs(t);
+      const matchRawNorms = new Set(pairs.filter(p => p.nk === nk && !p.used).map(p => _normTopicKw(p.raw)));
+      const usedNorms = _topicUsedKwNormSet(t);
+      if (!matchRawNorms.size) continue;
+      const seenLow = new Set();
+      const nextKws = [];
+      for (const rk of _topicRawKws(t)) {
+        const rkNorm = _normTopicKw(rk);
+        const val = (matchRawNorms.has(rkNorm) && !usedNorms.has(rkNorm)) ? nextVal : rk;
+        const low = val.toLowerCase();
+        if (val && !seenLow.has(low)) {
+          seenLow.add(low);
+          nextKws.push(val);
+        }
+        if (nextKws.length >= 20) break;
+      }
+      const nextCk = {};
+      const oldCk = (t.canonical_keywords && typeof t.canonical_keywords === 'object') ? t.canonical_keywords : {};
+      for (const [k, v] of Object.entries(oldCk)) {
+        if (!matchRawNorms.has(_normTopicKw(k))) nextCk[k] = v;
+      }
+      const nextCanonFirst = nextCk[nextKws[0]] || '';
+      updates.push({ id: tid, patch: { keywords: nextKws, canonical_keywords: nextCk, canonical_keyword: nextCanonFirst } });
+    }
+    if (!updates.length) {
+      $('modal').close();
+      return toast('未改动任何选题');
+    }
+    okBtn.disabled = true;
+    okBtn.textContent = '拆分中…';
+    try {
+      await Promise.all(updates.map(u => post('/api/topics/update', { id: u.id, patch: u.patch })));
+      $('modal').close();
+      await loadState();
+      toast(`已更新 ${updates.length} 条素材的选题`);
+    } catch (err) {
+      okBtn.disabled = false;
+      okBtn.textContent = '确认拆分';
+      toast(`拆分失败：${err?.message || String(err)}`, 4000, 'error');
+    }
+  };
+}
+
 function buildTopicLibData(backlogCtxs) {
   const q = topicLibQuery.trim().toLowerCase();
   const list = backlogCtxs.filter(x => {
@@ -4438,7 +4556,9 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
           pureCount: kwPureCount,
           matCount: kwMatCount,
           lockedCount: kwLockedCount,
+          topicIds: g.items.map(x => x.topic.id),
         };
+        const canSplit = !isUsed && g.nk !== '__none__' && g.items.length >= 2 && g.items.some(x => !x.matchedEp && x.topic?.decision !== 'confirmed');
         return `<div class="tlib-kw-group">
           <div class="tlib-kw-row-3">
             <div class="tlib-kw-col-name">
@@ -4500,7 +4620,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             </div>
             <div class="tlib-kw-col-time" title="${h(g.latestTs && !Number.isNaN(new Date(g.latestTs).getTime()) ? new Date(g.latestTs).toLocaleString('zh-CN', { hour12: false }) : '')}">${h(fmtCheckTime(g.latestTs) || '—')}</div>
             <div class="tlib-kw-col-ops">
-              ${(!isUsed && g.nk !== '__none__') ? `<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
+              ${(!isUsed && g.nk !== '__none__') ? `${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
             </div>
           </div>
         </div>`;
@@ -9031,6 +9151,7 @@ document.addEventListener('click', async e => {
     if (btn.dataset.usedOrigin) { usedOriginFilter = btn.dataset.usedOrigin; saveUIState(); return render(); }
     if (btn.dataset.tlview) { if (topicSub === 'used') { usedLibView = btn.dataset.tlview === 'card' ? 'card' : 'list'; } else { topicLibView = btn.dataset.tlview; } saveUIState(); return render(); }
     if (btn.dataset.newepPickKw) { return showNewEpModal(btn.dataset.newepPickKw); }
+    if (btn.dataset.splitKwGroup) { return showSplitTopicGroupModal(btn.dataset.splitKwGroup); }
     if (btn.dataset.delKwGroup) {
       const info = window.__kwVariantsMap?.[btn.dataset.delKwGroup];
       if (!info || !(info.raws || []).length) return;
