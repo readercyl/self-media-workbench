@@ -11582,9 +11582,12 @@ function handleWorkbenchTabShortcut(e) {
   if (matched.id === 'prevItem' || matched.id === 'nextItem') {
     const delta = matched.id === 'prevItem' ? -1 : 1;
     if (tab === 'topics' && topicSub === 'dissect') {
-      const btns = [...document.querySelectorAll('.dissect-side .bm-btn')].filter(el => el.offsetParent !== null);
+      const activeBtn = document.querySelector('.dissect-side .bm-btn.active');
+      const scopeList = activeBtn?.closest('.bm-list');
+      if (!scopeList) return false;
+      const btns = [...scopeList.querySelectorAll('.bm-btn')].filter(el => el.offsetParent !== null);
       if (btns.length < 2) return false;
-      const curIdx = Math.max(0, btns.findIndex(el => el.classList.contains('active')));
+      const curIdx = Math.max(0, btns.indexOf(activeBtn));
       const target = btns[(curIdx + delta + btns.length) % btns.length];
       if (!target) return false;
       const prevArchScroll = document.querySelector('.dissect-archive-list')?.scrollTop || 0;
