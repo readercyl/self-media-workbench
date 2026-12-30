@@ -607,6 +607,90 @@ class PredictionAndAutoresearchTests(unittest.TestCase):
             self.assertEqual(fdoc["source"], "heuristic_physical")
             self.assertIn("401", fdoc.get("semantic_error", ""))
 
+    def test_extract_episode_features_syncs_service_sink(self):
+        from unittest import mock
+        events = []
+        sink = lambda name, info: events.append((name, info))
+        ok_resp = {k: 0.7 for k in (
+            "topic_specificity", "hook_strength_3s", "talking_head_dynamic",
+            "save_value_density", "share_trigger_score", "cover_thumb_stop",
+            "title_hook_clarity", "tech_crowd_purity", "has_cta_or_loop",
+        )}
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            data_root = ws / "数据"
+            data_root.mkdir(parents=True)
+            ep_dir = ws / "生产中" / "视频99-12.30-测试"
+            ep_dir.mkdir(parents=True)
+            (ep_dir / "口播稿.md").write_text("# 标题\n测试口播", encoding="utf-8")
+            with mock.patch.object(prediction.engines, "run", return_value=ok_resp):
+                fdoc = prediction.extract_episode_features(data_root, "视频99", use_llm=True, builder="codebuddy", service_sink=sink)
+            self.assertEqual(fdoc["source"], "llm_content_only")
+            self.assertEqual(events[-1][0], "ai:connection")
+            self.assertEqual(events[-1][1]["status"], "success")
+            with mock.patch.object(prediction.engines, "run", side_effect=ValueError("401 Authentication required")):
+                prediction.extract_episode_features(data_root, "视频99", use_llm=True, builder="codebuddy", service_sink=sink)
+            self.assertEqual(events[-1][1]["status"], "failed")
+
+    def test_full_training_preserves_prospective_locked_for_mature(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            data_root = ws / "数据"
+            data_root.mkdir(parents=True)
+            conn = sqlite3.connect(str(data_root / "workbench.db"))
+            conn.execute(
+                "CREATE TABLE video_daily_metrics ("
+                "video_id TEXT, platform TEXT, date TEXT, age_hours REAL, "
+                "views REAL, likes REAL, favs REAL, comments REAL, shares REAL, net_fans REAL, "
+                "ctr_pct REAL, exit2s_pct REAL, finish5s_pct REAL, exit3s_pct REAL, "
+                "social_spread_pct REAL, completion_rate_pct REAL, purity_grade TEXT, metrics_json TEXT)"
+            )
+            feats = {}
+            for i in range(1, 5):
+                vid = f"视频{i}"
+                feats[vid] = {"features": {k: round(0.2 + 0.15 * i, 2) for k in prediction.FEATURE_NAMES}, "source": "llm_content_only"}
+                conn.execute(
+                    "INSERT INTO video_daily_metrics VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (vid, "xhs", f"2026-12-0{i}", 75.0, 500 + i * 200, 10 + i * 5, 15 + i * 4, 2, 1, i, 4.0, 45.0, 25.0, None, None, None, "", json.dumps({"interaction_rate_pct": 5.0})),
+                )
+            conn.commit()
+            conn.close()
+            pdir = prediction.pred_dir(data_root)
+            (pdir / "features.json").write_text(json.dumps(feats), encoding="utf-8")
+            sentinel_preds = {"xhs": {"views": {"p20": 100, "p50": 200, "p80": 300}}}
+            (pdir / "predictions.json").write_text(json.dumps({
+                "视频4": {
+                    "video_id": "视频4",
+                    "mode": "prospective_locked",
+                    "model_version": "v0.10.2",
+                    "locked_at": "2026-12-20T10:00:00+08:00",
+                    "feature_source": "llm_content_only",
+                    "predictions": sentinel_preds,
+                    "calibrated": False,
+                }
+            }), encoding="utf-8")
+            res = prediction.run_full_training_experiment(data_root, bump_version=False, refresh_prospective=True)
+            preds_after = res["predictions"]
+            self.assertEqual(preds_after["视频1"]["mode"], "oos_loo_backtest")
+            self.assertEqual(preds_after["视频4"]["mode"], "prospective_locked")
+            self.assertEqual(preds_after["视频4"]["model_version"], "v0.10.2")
+            self.assertEqual(preds_after["视频4"]["predictions"], sentinel_preds)
+
+    def test_should_probe_ai_intervals(self):
+        import server as srv
+        import datetime as dt
+        now_ts = dt.datetime(2026, 12, 30, 10, 0, 0, tzinfo=dt.timezone.utc).timestamp()
+        self.assertTrue(srv._should_probe_ai(None, now_ts))
+        fresh_ok = {"status": "success", "checked_at": "2026-12-30T09:45:00+00:00"}
+        stale_ok = {"status": "success", "checked_at": "2026-12-30T09:20:00+00:00"}
+        fresh_fail = {"status": "failed", "checked_at": "2026-12-30T09:59:00+00:00"}
+        stale_fail = {"status": "failed", "checked_at": "2026-12-30T09:57:00+00:00"}
+        self.assertFalse(srv._should_probe_ai(fresh_ok, now_ts))
+        self.assertTrue(srv._should_probe_ai(stale_ok, now_ts))
+        self.assertFalse(srv._should_probe_ai(fresh_fail, now_ts))
+        self.assertTrue(srv._should_probe_ai(stale_fail, now_ts))
+
     def test_autoresearch_handles_null_delta_5(self):
         dash = {
             "account_summary": {"xhs": {"home_views_7d": "1,200"}},
@@ -627,6 +711,7 @@ class LiveReadOnlyServerTests(unittest.TestCase):
         store_mod.initialize(cls.root)
         env = dict(os.environ)
         env.pop("PYTHONPATH", None)
+        env["WORKBENCH_DISABLE_AI_PROBE"] = "1"
         cls.proc = subprocess.Popen(
             [sys.executable, str(APP_DIR / "server.py"), "--root", str(cls.root), "--port", "0"],
             stdout=subprocess.PIPE,

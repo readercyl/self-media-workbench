@@ -203,6 +203,7 @@ def _data_revision(root: Path) -> str:
         ".ai/wb_meta_sync.json",
         ".ai/metrics_briefings.json",
         ".ai/metrics_schedule_state.json",
+        ".ai/service_checks.json",
     ):
         p = root / rel
         try:
@@ -257,6 +258,28 @@ def _data_revision(root: Path) -> str:
             parts.append(f"{wp.name}:0:0")
     raw_sig = "|".join(parts)
     return hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()[:16]
+
+
+AI_PROBE_OK_INTERVAL_SEC = 1800
+AI_PROBE_FAIL_INTERVAL_SEC = 120
+
+
+def _should_probe_ai(last_test, now_ts: float, ok_interval: float = AI_PROBE_OK_INTERVAL_SEC, fail_interval: float = AI_PROBE_FAIL_INTERVAL_SEC) -> bool:
+    if not isinstance(last_test, dict) or not last_test.get("checked_at"):
+        return True
+    try:
+        dt = datetime.datetime.fromisoformat(str(last_test["checked_at"]).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        age = max(0.0, now_ts - dt.timestamp())
+    except (ValueError, TypeError):
+        return True
+    status = str(last_test.get("status") or "")
+    if status == "success":
+        return age >= ok_interval
+    if status == "failed":
+        return age >= fail_interval
+    return True
 
 
 def _pick_default_report_vid(dash: dict) -> str:
@@ -1641,10 +1664,70 @@ def serve(root, port=0, builder=None, workspace=None):
                     store.close()
 
     stop_scheduler = threading.Event()
+    _ai_probe_lock = threading.Lock()
+    _ai_probe_running = {"busy": False}
+    _ai_probe_disabled = os.environ.get("WORKBENCH_DISABLE_AI_PROBE") == "1"
+
+    def _run_ai_probe_async(builder_name: str):
+        try:
+            info = engines.availability(builder_name)
+            if not info.get("installed"):
+                return
+            prov = info.get("provider") or builder_name
+            lbl = info.get("label") or builder_name
+            if prov == "none":
+                return
+            if manager.has_active("connection"):
+                return
+            started_ts = time.time()
+            schema = {"type": "object", "additionalProperties": False, "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+            try:
+                with tempfile.TemporaryDirectory(prefix="ai-media-probe-") as tmpdir:
+                    result = engines.run(builder_name, '仅返回JSON：{"ok":true}。不调用工具，不读取文件。', schema, Path(tmpdir), timeout=45)
+                if result.get("ok") is not True:
+                    raise ValueError(f"{lbl} 未返回有效响应")
+                doc = {"status": "success", "provider": prov, "label": lbl, "message": f"{lbl} 自动探活通过", "checked_at": now()}
+            except Exception as exc:
+                doc = {"status": "failed", "provider": prov, "label": lbl, "message": engines.safe_error(str(exc)), "checked_at": now()}
+            # Do not clobber a newer check written by a real business call during the probe
+            cur_last = manager.ai_last_test(prov)
+            if isinstance(cur_last, dict) and cur_last.get("checked_at"):
+                try:
+                    cur_dt = datetime.datetime.fromisoformat(str(cur_last["checked_at"]).replace("Z", "+00:00"))
+                    if cur_dt.tzinfo is None:
+                        cur_dt = cur_dt.replace(tzinfo=datetime.timezone.utc)
+                    if cur_dt.timestamp() > started_ts:
+                        return
+                except (ValueError, TypeError):
+                    pass
+            if not stop_scheduler.is_set():
+                manager.record_service("ai:connection", doc)
+        finally:
+            with _ai_probe_lock:
+                _ai_probe_running["busy"] = False
+
+    def _maybe_probe_ai(builder_name: str):
+        if _ai_probe_disabled or not builder_name or builder_name == "none":
+            return
+        if manager.has_active("connection"):
+            return
+        info = engines.availability(builder_name)
+        if not info.get("installed"):
+            return
+        prov = info.get("provider") or builder_name
+        if not _should_probe_ai(manager.ai_last_test(prov), time.time()):
+            return
+        with _ai_probe_lock:
+            if _ai_probe_running["busy"]:
+                return
+            _ai_probe_running["busy"] = True
+        threading.Thread(target=_run_ai_probe_async, args=(builder_name,), name="ai-conn-probe", daemon=True).start()
 
     def _scheduler_loop():
         tz_cst = datetime.timezone(datetime.timedelta(hours=8))
-        while not stop_scheduler.wait(20):
+        first_wait = 2
+        while not stop_scheduler.wait(first_wait):
+            first_wait = 20
             store = None
             try:
                 try:
@@ -1655,6 +1738,7 @@ def serve(root, port=0, builder=None, workspace=None):
                     print(json.dumps({"auto_archive_error": engines.safe_error(str(arch_exc))}, ensure_ascii=False), flush=True)
                 store = Store(root, service_sink=manager.record_service)
                 cfg = store.settings()
+                _maybe_probe_ai(str(cfg.get("builder") or "codebuddy"))
                 if not cfg.get("metrics_schedule_enabled", True):
                     continue
                 if manager.has_active("metrics_refresh"):

@@ -525,7 +525,25 @@ def heuristic_semantic_features(title: str, body: str, hashtags: List[str], scri
     }
 
 
-def _score_semantic_with_llm_ex(title: str, body: str, hashtags: List[str], script_text: str, phys: Dict[str, float], builder: str = "codebuddy") -> Tuple[Optional[Dict[str, float]], str]:
+def _record_ai_service(service_sink: Any, builder: str, ok: bool, message: str) -> None:
+    if not callable(service_sink):
+        return
+    try:
+        info = engines.availability(builder) if engines is not None else {}
+        prov = info.get("provider") or builder
+        lbl = info.get("label") or builder
+        service_sink("ai:connection", {
+            "status": "success" if ok else "failed",
+            "provider": prov,
+            "label": lbl,
+            "message": message[:240],
+            "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        })
+    except Exception:
+        pass
+
+
+def _score_semantic_with_llm_ex(title: str, body: str, hashtags: List[str], script_text: str, phys: Dict[str, float], builder: str = "codebuddy", service_sink: Any = None) -> Tuple[Optional[Dict[str, float]], str]:
     """Strict content-only LLM feature scoring returning (scores_or_none, error_message)."""
     if engines is None:
         return None, "engines 模块不可用"
@@ -583,10 +601,13 @@ def _score_semantic_with_llm_ex(title: str, body: str, hashtags: List[str], scri
     try:
         with tempfile.TemporaryDirectory(prefix="qc-pred-feat-") as tmp:
             res = engines.run(builder, prompt, schema, Path(tmp), timeout=90)
-        return {k: round(float(max(0.0, min(1.0, res[k]))), 3) for k in schema["required"]}, ""
+        scores = {k: round(float(max(0.0, min(1.0, res[k]))), 3) for k in schema["required"]}
+        _record_ai_service(service_sink, builder, True, "预测特征打分正常")
+        return scores, ""
     except Exception as exc:
         err = engines.safe_error(str(exc)) if hasattr(engines, "safe_error") else str(exc)
         err = (err or type(exc).__name__)[:240]
+        _record_ai_service(service_sink, builder, False, err)
         print(f"[prediction] semantic LLM scoring failed ({builder}): {err}", file=sys.stderr)
         return None, err
 
@@ -597,7 +618,7 @@ def score_semantic_with_llm(title: str, body: str, hashtags: List[str], script_t
     return scores
 
 
-def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = False, builder: str = "codebuddy", existing_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = False, builder: str = "codebuddy", existing_override: Optional[Dict[str, Any]] = None, service_sink: Any = None) -> Dict[str, Any]:
     proj = project_dir_from_root(data_root)
     ep_dir = _find_episode_dir(proj, video_id)
     if not ep_dir:
@@ -620,7 +641,7 @@ def extract_episode_features(data_root: Path, video_id: str, use_llm: bool = Fal
         feats = heuristic_semantic_features(txt["title"], txt["body"], txt["hashtags"], txt["script_text"], phys)
         source = "heuristic_physical"
         if use_llm:
-            sem, semantic_error = _score_semantic_with_llm_ex(txt["title"], txt["body"], txt["hashtags"], txt["script_text"], phys, builder=builder)
+            sem, semantic_error = _score_semantic_with_llm_ex(txt["title"], txt["body"], txt["hashtags"], txt["script_text"], phys, builder=builder, service_sink=service_sink)
             if sem:
                 feats.update(sem)
                 source = "llm_content_only"
@@ -1496,8 +1517,20 @@ def run_full_training_experiment(data_root: Path, bump_version: bool = False, re
         acts = actuals_all.get(vid) or {}
         has_any_mature = any((acts.get(p) or {}).get("mature_72h") for p in PLATFORMS)
         old = existing_preds.get(vid) or {}
-        if has_any_mature and vid in loo_map:
-            # Backtest display uses strict LOO out-of-sample prediction (never seen!)
+        if old.get("mode") == "prospective_locked" and old.get("predictions") and (has_any_mature or not refresh_prospective):
+            # Preserve locked pre-publish predictions (audit integrity):
+            # - Mature videos that already had a pre-publish lock are NEVER overwritten by LOO backtest.
+            # - Immature/unpublished videos stay locked unless refresh_prospective=True.
+            pred_obj = old["predictions"]
+            cmp_res = compare_prediction_to_actual(pred_obj, acts) if acts else {}
+            new_preds[vid] = {
+                **old,
+                "video_id": vid,
+                "comparison": cmp_res,
+                "actual_summary": _actual_summary(acts),
+            }
+        elif has_any_mature and vid in loo_map:
+            # Historical videos without a pre-publish lock use strict LOO out-of-sample prediction (never seen!)
             pred_obj = loo_map[vid]["predictions"]
             wf_obj = (wf_map.get(vid) or {}).get("predictions")
             cmp_res = compare_prediction_to_actual(pred_obj, acts)
@@ -1516,16 +1549,10 @@ def run_full_training_experiment(data_root: Path, bump_version: bool = False, re
                 "calibrated": True,
             }
         else:
-            # Prospective blind prediction (e.g. 视频9 XHS at 22h, 视频10 待发布)
-            # Keep already-locked pre-publish prediction intact unless refresh_prospective=True
-            if old.get("mode") == "prospective_locked" and old.get("predictions") and not refresh_prospective:
-                pred_obj = old["predictions"]
-                locked_at = old.get("locked_at") or now_iso()
-                mver = old.get("model_version") or ver
-            else:
-                pred_obj = predict_all_platforms(final_model, fdoc["features"])
-                locked_at = now_iso()
-                mver = ver
+            # Prospective blind prediction (newly created or explicitly refreshed unpublished video)
+            pred_obj = predict_all_platforms(final_model, fdoc["features"])
+            locked_at = now_iso()
+            mver = ver
             cmp_res = compare_prediction_to_actual(pred_obj, acts) if acts else {}
             new_preds[vid] = {
                 "video_id": vid,
@@ -1607,6 +1634,7 @@ def predict_episode(
     use_llm: bool = True,
     builder: str = "codebuddy",
     overwrite_backtest: bool = False,
+    service_sink: Any = None,
 ) -> Dict[str, Any]:
     """Generate and lock a content-only prediction for one episode."""
     pdir = pred_dir(data_root)
@@ -1631,6 +1659,7 @@ def predict_episode(
             use_llm=(use_llm and not preserve_blind),
             builder=builder,
             existing_override=existing_f if preserve_blind else None,
+            service_sink=service_sink,
         )
         feat_store[video_id] = fdoc
         _save_json(pdir / "features.json", feat_store)
@@ -1674,7 +1703,7 @@ def _mature_data_sig(actuals_all: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     return sig
 
 
-def auto_calibrate_from_metrics(data_root: Path) -> Dict[str, Any]:
+def auto_calibrate_from_metrics(data_root: Path, service_sink: Any = None) -> Dict[str, Any]:
     """Triggered on every metrics refresh (UI schedule, manual collect, or CLI script).
 
     1. Auto-extracts content-only features for any mature video missing from features.json.
@@ -1699,7 +1728,7 @@ def auto_calibrate_from_metrics(data_root: Path) -> Dict[str, Any]:
     for vid, acts in sorted(actuals_all.items(), key=lambda kv: _video_num(kv[0])):
         if any((acts.get(p) or {}).get("mature_72h") for p in PLATFORMS) and vid not in feat_store:
             try:
-                fdoc = extract_episode_features(data_root, vid, use_llm=True, builder=builder)
+                fdoc = extract_episode_features(data_root, vid, use_llm=True, builder=builder, service_sink=service_sink)
                 feat_store[vid] = fdoc
                 newly_featured.append(vid)
                 if fdoc.get("semantic_error"):

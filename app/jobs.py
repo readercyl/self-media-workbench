@@ -416,7 +416,7 @@ class Jobs:
         if not skip_collect and is_morning_slot and bool(settings.get("prediction_auto_calibrate", True)):
             try:
                 self.progress(task, "正在校验满 72h 样本并执行温和迭代…")
-                res["prediction_calibration"] = prediction.auto_calibrate_from_metrics(self.root)
+                res["prediction_calibration"] = prediction.auto_calibrate_from_metrics(self.root, service_sink=self.record_service)
             except Exception as exc:
                 res["prediction_calibration"] = {"status": "error", "message": engines.safe_error(str(exc))[:180]}
         elif not skip_collect:
@@ -459,6 +459,7 @@ class Jobs:
             force=bool(pl.get("force", False)),
             use_llm=bool(pl.get("use_llm", True)),
             builder=settings.get("builder", "codebuddy"),
+            service_sink=self.record_service,
         )
         self.progress(task, f"{vid} 预测已锁定", 100)
         return {"status": "success", "video_id": vid, "prediction": entry}
