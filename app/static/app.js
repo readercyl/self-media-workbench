@@ -6014,7 +6014,8 @@ function renderTopics() {
         const curVal = (compareEpFilter !== 'all' && cmpEps.some(x => x.video_id === compareEpFilter)) ? compareEpFilter : 'all';
         const curEp = curVal !== 'all' ? cmpEps.find(x => x.video_id === curVal) : null;
         const curTitle = curEp ? String(curEp.publish_title || curEp.short_title || curEp.folder_name || '') : '';
-        const triggerLbl = curEp ? `${curEp.video_id} · ${curTitle}` : `全部（${cmpEps.length}）`;
+        const triggerLbl = curEp ? curEp.video_id : `全部（${cmpEps.length}）`;
+        const triggerTip = curEp ? `${curEp.video_id} · ${curTitle}` : triggerLbl;
         const itemsHtml = [
           `<button type="button" class="cmp-dd-item${curVal === 'all' ? ' is-active' : ''}" role="option" aria-selected="${curVal === 'all'}" data-compare-pick="all">
             <span class="cmp-dd-id">全部</span><span class="cmp-dd-t">${cmpEps.length} 期</span>${curVal === 'all' ? '<span class="cmp-dd-ck">✓</span>' : ''}
@@ -6028,7 +6029,7 @@ function renderTopics() {
         })).join('');
         return `<div class="cmp-dd${compareDdOpen ? ' is-open' : ''}">
           <div class="cmp-dd-ctrl">
-            <button type="button" class="cmp-dd-btn" data-action="toggle-compare-dd" aria-haspopup="listbox" aria-expanded="${compareDdOpen}" title="${h(triggerLbl)}">
+            <button type="button" class="cmp-dd-btn" data-action="toggle-compare-dd" aria-haspopup="listbox" aria-expanded="${compareDdOpen}" title="${h(triggerTip)}">
               <span class="cmp-dd-lbl">${h(triggerLbl)}</span>
               ${curEp ? '' : '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>'}
             </button>
