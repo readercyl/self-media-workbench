@@ -6012,7 +6012,9 @@ function renderTopics() {
           .filter(_isScheduledOrPublished)
           .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
         const curVal = (compareEpFilter !== 'all' && cmpEps.some(x => x.video_id === compareEpFilter)) ? compareEpFilter : 'all';
-        const triggerLbl = curVal === 'all' ? `全部（${cmpEps.length}）` : curVal;
+        const curEp = curVal !== 'all' ? cmpEps.find(x => x.video_id === curVal) : null;
+        const curTitle = curEp ? String(curEp.publish_title || curEp.short_title || curEp.folder_name || '') : '';
+        const triggerLbl = curEp ? `${curEp.video_id} · ${curTitle}` : `全部（${cmpEps.length}）`;
         const itemsHtml = [
           `<button type="button" class="cmp-dd-item${curVal === 'all' ? ' is-active' : ''}" role="option" aria-selected="${curVal === 'all'}" data-compare-pick="all">
             <span class="cmp-dd-id">全部</span><span class="cmp-dd-t">${cmpEps.length} 期</span>${curVal === 'all' ? '<span class="cmp-dd-ck">✓</span>' : ''}
@@ -6025,10 +6027,13 @@ function renderTopics() {
           </button>`;
         })).join('');
         return `<div class="cmp-dd${compareDdOpen ? ' is-open' : ''}">
-          <button type="button" class="cmp-dd-btn" data-action="toggle-compare-dd" aria-haspopup="listbox" aria-expanded="${compareDdOpen}">
-            <span>${h(triggerLbl)}</span>
-            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-          </button>
+          <div class="cmp-dd-ctrl">
+            <button type="button" class="cmp-dd-btn" data-action="toggle-compare-dd" aria-haspopup="listbox" aria-expanded="${compareDdOpen}" title="${h(triggerLbl)}">
+              <span class="cmp-dd-lbl">${h(triggerLbl)}</span>
+              ${curEp ? '' : '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>'}
+            </button>
+            ${curEp ? `<button type="button" class="cmp-dd-clear" data-action="clear-compare-dd" aria-label="清除筛选，显示全部" title="显示全部">×</button>` : ''}
+          </div>
           <div class="cmp-dd-menu" role="listbox" aria-label="选择期次">${itemsHtml}</div>
         </div>`;
       })() : ''}
@@ -10566,6 +10571,13 @@ document.addEventListener('click', async e => {
         const d = await post('/api/cocreate/create-episode', { id: cur.id, title: cur.publish_title || cur.title });
         await loadState();
         return toast(`已立项：${d?.created?.video_id || ''} · ${d?.created?.folder_name || ''}`);
+      }
+      case 'clear-compare-dd': {
+        compareEpFilter = 'all';
+        compareDdOpen = false;
+        saveUIState();
+        render();
+        return;
       }
       case 'toggle-compare-dd': {
         compareDdOpen = !compareDdOpen;
