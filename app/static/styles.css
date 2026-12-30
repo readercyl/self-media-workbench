@@ -2763,7 +2763,7 @@ button.scope-tag:hover{filter:brightness(.95)}
   color: var(--ink);
 }
 .dissect-archive-list {
-  max-height: 280px;
+  max-height: 420px;
   overflow-y: auto;
   padding-right: 4px;
 }
