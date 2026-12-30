@@ -4346,7 +4346,6 @@ function showDeriveTopicModal({ topicIds = [], baseLabel = '' } = {}) {
   const rows = topicIds.map(id => ctxMap.get(id)).filter(Boolean);
   if (!rows.length) return toast('未找到源选题');
   const cleanBase = String(baseLabel || '').replace(/\s+/g, ' ').trim();
-  const prefill = cleanBase ? `${cleanBase}·` : '';
   const hasMulti = rows.length >= 2;
   openModal(`
     <div class="modal-head"><h3>${cleanBase ? `衍生子选题「${h(cleanBase)}」` : '衍生子选题'}</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
@@ -4373,9 +4372,9 @@ function showDeriveTopicModal({ topicIds = [], baseLabel = '' } = {}) {
       </div>
     </div>
     <div class="modal-field">
-      <span>新选题（每行一条，支持逗号、顿号）</span>
-      <textarea id="deriveTopicKwIn" class="derive-kw-ta" rows="3" placeholder="${h(cleanBase ? `如：\n${cleanBase}·角度1\n${cleanBase}·角度2` : '每行输入一个选题（词或一句话均可）')}">${h(prefill)}</textarea>
-      <span class="card-note">会生成独立的选题记录并保留原素材关联，各自建任务互不覆盖排期</span>
+      <span>子选题（每行一条，支持逗号、顿号）</span>
+      <textarea id="deriveTopicKwIn" class="derive-kw-ta" rows="3" placeholder="直接写子选题角度即可，不用重复父标题&#10;会折叠收纳在当前选题下方，各自独立建任务"></textarea>
+      <span class="card-note">会生成独立的子选题记录并保留原素材关联，展开父选题即可查看和建任务</span>
     </div>
     <div class="modal-foot">
       <button type="button" class="btn" data-action="close-modal">取消</button>
@@ -4411,7 +4410,7 @@ function showDeriveTopicModal({ topicIds = [], baseLabel = '' } = {}) {
     const lines = [];
     for (const raw of String(ta?.value || '').split(/\r?\n+/)) {
       const v = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
-      if (!v || (prefill && v === prefill)) continue;
+      if (!v) continue;
       const k = v.toLowerCase();
       if (!seen.has(k)) {
         seen.add(k);
@@ -4421,19 +4420,22 @@ function showDeriveTopicModal({ topicIds = [], baseLabel = '' } = {}) {
     }
     if (!lines.length) {
       ta?.focus();
-      return toast('请填写至少一条衍生选题');
+      return toast('请填写至少一条子选题');
     }
     okBtn.disabled = true;
     okBtn.textContent = '衍生中…';
     try {
       const res = await post('/api/topics/derive', { source_topic_id: picked, keywords: lines });
+      const parentCtx = ctxMap.get(picked);
+      const pPairs = parentCtx ? _topicUnusedKwPairs(parentCtx.topic, Boolean(parentCtx.matchedEp)) : [];
+      if (pPairs[0]?.nk) expandedKwGroups.add(pPairs[0].nk);
       $('modal').close();
       await loadState();
       const added = Number(res?.added || 0);
       const reused = Number(res?.reused || 0);
-      if (added && reused) return toast(`已衍生 ${added} 条独立选题（${reused} 条已存在）`);
-      if (reused && !added) return toast('该衍生选题已存在');
-      return toast(`已衍生 ${added} 条独立选题`);
+      if (added && reused) return toast(`已衍生 ${added} 条子选题（${reused} 条已存在）`);
+      if (reused && !added) return toast('该子选题已存在');
+      return toast(`已衍生 ${added} 条子选题并收纳到父选题下方`);
     } catch (err) {
       okBtn.disabled = false;
       okBtn.textContent = '确认衍生';
@@ -4549,24 +4551,50 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
   const profileMaps = buildTokenizedProfileMaps();
   const stageMap = isUsed ? buildMaterialStageMap() : null;
   if (isKeywords) {
+    const allCtxMap = new Map(buildTopicContexts().map(x => [x.topic.id, x]));
+    const _resolveParentNk = x => {
+      const pid = String(x?.topic?.parent_topic_id || '').trim();
+      if (!pid || pid === x.topic.id) return { parentCtx: null, parentNk: '' };
+      const parentCtx = allCtxMap.get(pid);
+      if (!parentCtx) return { parentCtx: null, parentNk: '' };
+      const pPairs = _topicUnusedKwPairs(parentCtx.topic, Boolean(parentCtx.matchedEp));
+      if (!pPairs.length) return { parentCtx: null, parentNk: '' };
+      return { parentCtx, parentNk: pPairs[0].nk || '' };
+    };
     const buckets = new Map();
+    const childBuckets = new Map();
+    const forceExpand = new Set();
+    const ensureBucket = (nk, idx, x, p) => {
+      if (!buckets.has(nk)) {
+        buckets.set(nk, { nk, firstIdx: idx, latestTs: '', labelCount: new Map(), rawSet: new Set(), items: [] });
+      }
+      const b = buckets.get(nk);
+      if (!b.items.some(it => it.topic.id === x.topic.id)) b.items.push(x);
+      const ts = String(x.topic?.created_at || x.topic?.updated_at || '');
+      if (ts > b.latestTs) b.latestTs = ts;
+      if (p?.eff) b.labelCount.set(p.eff, (b.labelCount.get(p.eff) || 0) + 1);
+      if (p?.raw) b.rawSet.add(p.raw);
+      return b;
+    };
     for (const [idx, x] of shown.entries()) {
       const unused = _topicUnusedKwPairs(x.topic, Boolean(x.matchedEp));
       const entries = unused.length ? unused : (!x.matchedEp ? [{ raw: '', eff: '', nk: '__none__' }] : []);
+      const { parentCtx, parentNk } = _resolveParentNk(x);
+      if (parentCtx && parentNk && !entries.some(e => e.nk === parentNk)) {
+        if (!childBuckets.has(parentNk)) childBuckets.set(parentNk, []);
+        const arr = childBuckets.get(parentNk);
+        if (!arr.some(it => it.topic.id === x.topic.id)) arr.push(x);
+        const pPairs = _topicUnusedKwPairs(parentCtx.topic, Boolean(parentCtx.matchedEp));
+        ensureBucket(parentNk, idx, parentCtx, pPairs[0]);
+        if (topicLibQuery.trim()) forceExpand.add(parentNk);
+        continue;
+      }
       const addedNk = new Set();
       for (const p of entries) {
         const nk = p.nk || '__none__';
         if (addedNk.has(nk)) continue;
         addedNk.add(nk);
-        if (!buckets.has(nk)) {
-          buckets.set(nk, { nk, firstIdx: idx, latestTs: '', labelCount: new Map(), rawSet: new Set(), items: [] });
-        }
-        const b = buckets.get(nk);
-        b.items.push(x);
-        const ts = String(x.topic?.created_at || x.topic?.updated_at || '');
-        if (ts > b.latestTs) b.latestTs = ts;
-        if (p.eff) b.labelCount.set(p.eff, (b.labelCount.get(p.eff) || 0) + 1);
-        if (p.raw) b.rawSet.add(p.raw);
+        ensureBucket(nk, idx, x, p);
       }
     }
     const rawGroups = [...buckets.values()].map(b => {
@@ -4574,7 +4602,8 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
         ? '未设选题'
         : [...b.labelCount.entries()].sort((a, c) => c[1] - a[1] || a[0].length - c[0].length || a[0].localeCompare(c[0], 'zh-Hans-CN', { sensitivity: 'base' }))[0][0];
       const prefix3 = b.nk === '__none__' ? '' : _kwPrefix3(label);
-      return { ...b, label, prefix3, count: b.items.length };
+      const children = childBuckets.get(b.nk) || [];
+      return { ...b, label, prefix3, count: b.items.length, children };
     });
     const clusterStats = new Map();
     for (const g of rawGroups) {
@@ -4655,6 +4684,8 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
         const canSplit = !isUsed && g.nk !== '__none__' && g.items.length >= 2 && g.items.some(x => !x.matchedEp && x.topic?.decision !== 'confirmed');
         const hasMatInGroup = g.items.some(x => x.m0?.id);
         const isGroupDissecting = g.items.some(x => x.m0?.id && isTopicCtxDissecting(x));
+        const hasChildren = g.children.length > 0;
+        const isGroupExpanded = hasChildren && (expandedKwGroups.has(g.nk) || forceExpand.has(g.nk));
         return `<div class="tlib-kw-group">
           <div class="tlib-kw-row-3">
             <div class="tlib-kw-col-name">
@@ -4662,6 +4693,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                 ? `<span class="tlib-kw-title">${h(_normalizeKwCasing(g.label))}</span>`
                 : `<button type="button" class="tlib-kw-title-btn" data-show-kw-variants="${h(g.nk)}" title="${variantCnt > 1 ? '点击查看并统一写法' : '点击修改选题'}"><span class="tlib-kw-title">${h(_normalizeKwCasing(g.label))}</span><span class="tlib-kw-edit-ico" aria-hidden="true">✎</span></button>`}
               ${variantCnt > 1 ? `<button type="button" class="tag tag-xs tlib-kw-var-btn" data-show-kw-variants="${h(g.nk)}" title="点击查看并统一写法">含 ${variantCnt} 种写法 ▾</button>` : ''}
+              ${hasChildren ? `<button type="button" class="tlib-child-toggle${isGroupExpanded ? ' is-open' : ''}" data-toggle-kw-group="${h(g.nk)}"><svg class="tlib-child-chev" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg><span>${g.children.length} 个子选题</span></button>` : ''}
             </div>
             <div class="tlib-kw-col-media">
               ${(() => {
@@ -4719,6 +4751,29 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
               ${(!isUsed && g.nk !== '__none__') ? `${hasMatInGroup ? `<button type="button" class="btn btn-sm${isGroupDissecting ? ' is-dissecting' : ''}" data-dissect-kw-group="${h(g.nk)}" title="${isGroupDissecting ? '已在爆款拆解队列中，点击直接打开' : '打开爆款拆解台分析视频'}">${isGroupDissecting ? '拆解中' : '拆解'}</button>` : ''}<button type="button" class="btn btn-sm" data-derive-kw-group="${h(g.nk)}" title="基于素材衍生新的独立子选题">衍生</button>${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
             </div>
           </div>
+          ${isGroupExpanded ? `<div class="tlib-kw-sublist">
+            ${g.children.map(cx => {
+              const ct = cx.topic;
+              const cm = cx.m0 || {};
+              const cLabel = _normalizeKwCasing(_topicEffectiveKw(ct) || ct.title || '未命名子选题');
+              const cCanPlay = Boolean(cm.id && materialVideoCandidates(cm).urls.length);
+              const cDis = Boolean(cm.id && isTopicCtxDissecting(cx));
+              return `<div class="tlib-kw-subrow">
+                <div class="tlib-kw-submain">
+                  <span class="tag tag-xs purple">子选题</span>
+                  <button type="button" class="tlib-sub-title-btn" data-edit-topic-kw="${h(ct.id)}" title="点击修改子选题">${h(cLabel)} <span class="tlib-kw-edit-ico" aria-hidden="true">✎</span></button>
+                  ${cx.matchedEp ? `<span class="tag tag-xs green">已排·${h(cx.matchedEp.video_id)}</span>` : ''}
+                  ${cDis ? '<span class="tag tag-xs blue">拆解中</span>' : ''}
+                </div>
+                <div class="tlib-kw-subacts">
+                  ${cm.id ? `<button type="button" class="mt-op-pill is-play" data-play-material="${h(cm.id)}" ${cCanPlay ? '' : 'disabled title="暂无视频直链"'}>▶ 看视频</button>` : ''}
+                  ${cm.id ? `<button type="button" class="btn btn-sm${cDis ? ' is-dissecting' : ''}" data-dissect-topic="${h(ct.id)}">${cDis ? '拆解中' : '拆解'}</button>` : ''}
+                  <button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(ct.id)}">${cx.matchedEp ? '改任务' : '→ 建任务'}</button>
+                  <button type="button" class="btn btn-sm del-btn" data-topic-del="${h(ct.id)}" title="删除子选题">删除</button>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>` : ''}
         </div>`;
       }).join('')}
     </div>`;
@@ -6052,8 +6107,16 @@ function renderTopics() {
   const usedCtxs = _buildUnifiedUsedCtxs(ctxs);
   const kwCount = (() => {
     const s = new Set();
+    const ctxById = new Map(ctxs.map(x => [x.topic.id, x]));
     for (const x of allUnusedCtxs) {
+      const pid = String(x.topic?.parent_topic_id || '').trim();
+      const parentCtx = (pid && pid !== x.topic.id) ? ctxById.get(pid) : null;
+      const pPairs = parentCtx ? _topicUnusedKwPairs(parentCtx.topic, Boolean(parentCtx.matchedEp)) : [];
       const pairs = _topicUnusedKwPairs(x.topic, Boolean(x.matchedEp));
+      if (parentCtx && pPairs.length && !pairs.some(e => e.nk === pPairs[0].nk)) {
+        s.add(pPairs[0].nk || '__none__');
+        continue;
+      }
       if (!pairs.length) {
         if (!x.matchedEp) s.add('__none__');
       } else {
@@ -8407,7 +8470,7 @@ function showBindScheduleModal(tid) {
           <span>新排期选题（视频${String(state?.pipeline?.next_num || '').padStart(2, '0')}）</span>
           <button type="button" class="btn btn-sm" id="bindSetTbdBtn">设为待定</button>
         </span>
-        <input id="bindNewEpTitle" value="${h((t.title || m.title || '').slice(0, 40))}" placeholder="选题待定（可留空，后续修改）">
+        <input id="bindNewEpTitle" value="${h((t.parent_topic_id ? (_topicEffectiveKw(t) || t.title) : (t.title || m.title || '')).slice(0, 40))}" placeholder="选题待定（可留空，后续修改）">
       </div>
       <div class="modal-field"><span>发布日期（选填）</span><input id="bindNewEpDate" type="date" value="${h(defaultPubDate)}"></div>
     </div>

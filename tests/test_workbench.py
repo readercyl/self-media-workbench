@@ -193,6 +193,7 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(c1)
         self.assertNotEqual(d1["id"], src["id"])
         self.assertEqual(d1["references"], [m["id"]])
+        self.assertEqual(d1["parent_topic_id"], src["id"])
         self.assertEqual(d1["keywords"], ["土豆姐选题·翻译提示词，163、QQ邮箱"])
         self.assertEqual(d1["title"], "母题素材")
         # Duplicate unlocked derive reuses existing record.

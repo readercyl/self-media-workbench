@@ -2282,10 +2282,51 @@ button.scope-tag:hover{filter:brightness(.95)}
 .tlib-kw-submain {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
+  flex-wrap: wrap;
 }
+.tlib-kw-subacts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.tlib-sub-title-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+}
+.tlib-sub-title-btn:hover { color: var(--blue); }
+.tlib-sub-title-btn:hover .tlib-kw-edit-ico { opacity: 1; }
+.tlib-child-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  width: fit-content;
+}
+.tlib-child-toggle:hover { border-color: var(--blue-border); color: var(--blue); background: var(--blue-bg); }
+.tlib-child-chev { color: var(--muted); transition: transform .16s ease; }
+.tlib-child-toggle.is-open .tlib-child-chev { transform: rotate(90deg); }
 .tlib-kw-subthumb {
   width: 34px;
   height: 44px;

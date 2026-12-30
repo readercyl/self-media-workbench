@@ -1576,6 +1576,7 @@ class Store:
                 "title": (src.get("title") or kw) if refs else kw,
                 "keyword": kw,
                 "keywords": [kw],
+                "parent_topic_id": sid,
                 "references": refs,
                 "decision": "pending",
                 "origin": "material" if refs else "manual_keyword",
@@ -1621,7 +1622,7 @@ class Store:
         return {"deleted_topics": deleted_topics, "updated_topic_ids": updated_topic_ids}
 
     def decide(self, key, patch):
-        allowed = {"title", "keyword", "keywords", "canonical_keyword", "canonical_keywords", "used_keywords", "first_frame_url", "decision", "need_dissect", "episode_id", "bm_id", "analysis", "dissect_report", "notes", "account_scope", "account_scopes"}
+        allowed = {"title", "keyword", "keywords", "parent_topic_id", "canonical_keyword", "canonical_keywords", "used_keywords", "first_frame_url", "decision", "need_dissect", "episode_id", "bm_id", "analysis", "dissect_report", "notes", "account_scope", "account_scopes"}
         if set(patch) - allowed:
             raise ValueError("不支持的选题更新字段")
         raw_patch = dict(patch)
