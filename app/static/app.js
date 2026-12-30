@@ -11581,6 +11581,47 @@ function handleWorkbenchTabShortcut(e) {
   }
   if (matched.id === 'prevItem' || matched.id === 'nextItem') {
     const delta = matched.id === 'prevItem' ? -1 : 1;
+    if (tab === 'topics' && topicSub === 'dissect') {
+      const btns = [...document.querySelectorAll('.dissect-side .bm-btn')].filter(el => el.offsetParent !== null);
+      if (btns.length < 2) return false;
+      const curIdx = Math.max(0, btns.findIndex(el => el.classList.contains('active')));
+      const target = btns[(curIdx + delta + btns.length) % btns.length];
+      if (!target) return false;
+      const prevArchScroll = document.querySelector('.dissect-archive-list')?.scrollTop || 0;
+      if (target.dataset.selectTopic) {
+        activeTopicId = target.dataset.selectTopic;
+        const hit = buildTopicContexts().find(x => x.topic.id === activeTopicId);
+        activeBmId = hit?.matchedBm?.id || '';
+      } else if (target.dataset.bm) {
+        activeTopicId = '';
+        activeBmId = target.dataset.bm;
+      } else {
+        return false;
+      }
+      saveUIState();
+      render();
+      const archEl = document.querySelector('.dissect-archive-list');
+      if (archEl) archEl.scrollTop = prevArchScroll;
+      requestAnimationFrame(() => {
+        document.querySelector('.dissect-side .bm-btn.active')?.scrollIntoView({ block: 'nearest' });
+      });
+      return true;
+    }
+    if (tab === 'topics' && topicSub === 'cocreate') {
+      const btns = [...document.querySelectorAll('.prep-ep-card[data-prep-ep]')].filter(el => el.offsetParent !== null);
+      if (btns.length < 2) return false;
+      const curIdx = Math.max(0, btns.findIndex(el => el.classList.contains('active')));
+      const target = btns[(curIdx + delta + btns.length) % btns.length];
+      const nextKey = target?.dataset?.prepEp;
+      if (!nextKey || nextKey === prepEpKey) return false;
+      prepEpKey = nextKey;
+      saveUIState();
+      render();
+      requestAnimationFrame(() => {
+        document.querySelector('.prep-ep-card.active')?.scrollIntoView({ block: 'nearest' });
+      });
+      return true;
+    }
     if (tab === 'lab') {
       const list = (state?.dashboard?.videos || []).map(v => v.id);
       if (!list.length) return false;
