@@ -1518,7 +1518,7 @@ class Store:
     def create_keyword_topic(self, keyword, account_scope=None):
         kw = " ".join(str(keyword or "").split()).strip()[:80]
         if not kw:
-            raise ValueError("请填写选题关键词")
+            raise ValueError("请填写选题")
         scopes = self.scopes()
         scope = account_scope if account_scope in scopes else scopes[0]
         kw_key = kw.lower()
@@ -1729,7 +1729,7 @@ class Store:
             if _shared_normalize_keyword_key(k)
         }
         if not target_nks:
-            raise ValueError("缺少要删除的关键词")
+            raise ValueError("缺少要删除的选题")
 
         ts = now()
         def _apply(items):

@@ -3928,7 +3928,7 @@ function _kwPrefix3(label) {
 function _parseKwInput(str) {
   const seen = new Set();
   const out = [];
-  for (const part of String(str || '').split(/[,，、;；\n]+/)) {
+  for (const part of String(str || '').split(/\r?\n+/)) {
     const v = part.replace(/\s+/g, ' ').trim().slice(0, 80);
     const k = v.toLowerCase();
     if (v && !seen.has(k)) {
@@ -4000,14 +4000,14 @@ function _topicEffectiveKw(t) {
 function renderTopicKwPill(t) {
   const pairs = _topicKwPairs(t);
   if (!pairs.length) {
-    return `<div class="topic-kw-row"><button type="button" class="topic-kw-pill is-empty" data-edit-topic-kw="${h(t.id)}">+ 关键词</button></div>`;
+    return `<div class="topic-kw-row"><button type="button" class="topic-kw-pill is-empty" data-edit-topic-kw="${h(t.id)}">+ 选题</button></div>`;
   }
   return `<div class="topic-kw-row">${pairs.map((p, i) => {
     const titleParts = [];
     if (p.raw && p.eff && p.raw !== p.eff) titleParts.push(`归类：${p.eff}`);
     if (p.used) titleParts.push('已用此方向建任务');
     const titleAttr = titleParts.length ? ` title="${h(titleParts.join(' · '))}"` : '';
-    const prefix = i === 0 ? '关键词：' : '';
+    const prefix = i === 0 ? '选题：' : '';
     const usedCls = p.used ? ' is-used' : '';
     return `<button type="button" class="topic-kw-pill${usedCls}" data-edit-topic-kw="${h(t.id)}"${titleAttr}>${prefix}${h(p.raw)}${p.used ? ' ✓' : ''}</button>`;
   }).join('')}</div>`;
@@ -4016,7 +4016,7 @@ function renderTopicKwPill(t) {
 function renderTopicUsedKwPill(t) {
   const pairs = _topicKwPairs(t);
   if (!pairs.length) {
-    return `<div class="topic-kw-row"><button type="button" class="topic-kw-pill is-empty" data-edit-topic-kw="${h(t.id)}">+ 关键词</button></div>`;
+    return `<div class="topic-kw-row"><button type="button" class="topic-kw-pill is-empty" data-edit-topic-kw="${h(t.id)}">+ 选题</button></div>`;
   }
   const usedPairs = pairs.filter(p => p.used);
   const showPairs = usedPairs.length ? usedPairs : pairs;
@@ -4044,8 +4044,8 @@ function showAddTopicKeywordModal(mid) {
       </div>
     </div>
     <div class="modal-field">
-      <span>选题关键词</span>
-      <input id="addTopicKwIn" maxlength="200" placeholder="多个方向用逗号、顿号分隔，如：AI工具盘点，ai工具排序" autocomplete="off">
+      <span>选题</span>
+      <input id="addTopicKwIn" maxlength="200" placeholder="输入词或一句话作为选题，支持逗号、顿号" autocomplete="off">
     </div>
     <div class="modal-foot">
       <button class="btn" data-action="close-modal">取消</button>
@@ -4069,10 +4069,10 @@ function showCreateTopicKeywordModal() {
   const s2 = scopeSecondary();
   const defaultScope = (topicLibScope === s2) ? s2 : s1;
   openModal(`
-    <div class="modal-head"><h3>新建选题关键词</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-head"><h3>新建选题</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
     <div class="modal-field">
-      <span>关键词</span>
-      <input id="newTopicKwIn" maxlength="200" placeholder="多个用逗号或顿号分隔" autocomplete="off">
+      <span>选题</span>
+      <input id="newTopicKwIn" maxlength="200" placeholder="输入词或一句话作为选题，支持逗号、顿号" autocomplete="off">
     </div>
     <div class="modal-field">
       <span>所属账号</span>
@@ -4104,16 +4104,16 @@ function showEditTopicKwModal(tid) {
   let draftKws = _topicRawKws(t).slice();
   const usedSet = _topicUsedKwNormSet(t);
   openModal(`
-    <div class="modal-head"><h3>选题关键词</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-head"><h3>选题</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
     <input id="editTopicKwTid" type="hidden" value="${h(tid)}">
     <div class="modal-field">
-      <span>已添加关键词（可多个方向）</span>
+      <span>已添加选题（可多个）</span>
       <div id="editTopicKwChips" class="kw-editor-chips"></div>
     </div>
     <div class="modal-field">
-      <span>新增关键词（回车或逗号添加）</span>
+      <span>新增选题（回车添加）</span>
       <div style="display:flex;gap:8px;align-items:center">
-        <input id="editTopicKwIn" maxlength="200" placeholder="输入后回车或用逗号、顿号分隔" autocomplete="off" style="flex:1">
+        <input id="editTopicKwIn" maxlength="200" placeholder="输入词或一句话，回车添加" autocomplete="off" style="flex:1">
         <button type="button" class="btn btn-sm" id="addKwChipBtn">添加</button>
       </div>
     </div>
@@ -4359,7 +4359,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
     }
     const rawGroups = [...buckets.values()].map(b => {
       const label = b.nk === '__none__'
-        ? '未设关键词'
+        ? '未设选题'
         : [...b.labelCount.entries()].sort((a, c) => c[1] - a[1] || a[0].length - c[0].length || a[0].localeCompare(c[0], 'zh-Hans-CN', { sensitivity: 'base' }))[0][0];
       const prefix3 = b.nk === '__none__' ? '' : _kwPrefix3(label);
       return { ...b, label, prefix3, count: b.items.length };
@@ -4444,7 +4444,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             <div class="tlib-kw-col-name">
               ${g.nk === '__none__'
                 ? `<span class="tlib-kw-title">${h(_normalizeKwCasing(g.label))}</span>`
-                : `<button type="button" class="tlib-kw-title-btn" data-show-kw-variants="${h(g.nk)}" title="${variantCnt > 1 ? '点击查看并统一写法' : '点击修改关键词'}"><span class="tlib-kw-title">${h(_normalizeKwCasing(g.label))}</span><span class="tlib-kw-edit-ico" aria-hidden="true">✎</span></button>`}
+                : `<button type="button" class="tlib-kw-title-btn" data-show-kw-variants="${h(g.nk)}" title="${variantCnt > 1 ? '点击查看并统一写法' : '点击修改选题'}"><span class="tlib-kw-title">${h(_normalizeKwCasing(g.label))}</span><span class="tlib-kw-edit-ico" aria-hidden="true">✎</span></button>`}
               ${variantCnt > 1 ? `<button type="button" class="tag tag-xs tlib-kw-var-btn" data-show-kw-variants="${h(g.nk)}" title="点击查看并统一写法">含 ${variantCnt} 种写法 ▾</button>` : ''}
             </div>
             <div class="tlib-kw-col-media">
@@ -4470,7 +4470,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                           </div>
                           <div class="tlib-kw-self-acts">
                             <button type="button" class="mt-op-pill copy-ico-btn" data-copy="${h(t.title || g.label)}" title="复制选题标题">${ICO_COPY}<span>复制</span></button>
-                            <button type="button" class="del-btn" data-topic-del="${h(t.id)}" title="移出选题关键词">移出</button>
+                            <button type="button" class="del-btn" data-topic-del="${h(t.id)}" title="移出选题">移出</button>
                           </div>
                         </div>`;
                       }).join('')}
@@ -4500,7 +4500,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             </div>
             <div class="tlib-kw-col-time" title="${h(g.latestTs && !Number.isNaN(new Date(g.latestTs).getTime()) ? new Date(g.latestTs).toLocaleString('zh-CN', { hour12: false }) : '')}">${h(fmtCheckTime(g.latestTs) || '—')}</div>
             <div class="tlib-kw-col-ops">
-              ${(!isUsed && g.nk !== '__none__') ? `<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除关键词">删除</button>` : ''}
+              ${(!isUsed && g.nk !== '__none__') ? `<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
             </div>
           </div>
         </div>`;
@@ -5491,7 +5491,7 @@ function renderTopics() {
           <button type="button" class="${isPoolKw ? 'active' : ''}" data-pool-mode="keywords">按选题（${kwCount}）</button>
           <button type="button" class="${isPoolMat ? 'active' : ''}" data-pool-mode="library">按素材（${libraryCtxs.length}）</button>
         </div>` : ''}
-        ${renderSearchPill('topicLibSearch', '搜编号、标题、作者或关键词', topicLibQuery)}
+        ${renderSearchPill('topicLibSearch', '搜编号、标题、作者或选题', topicLibQuery)}
         ${renderScopeTabs(libraryMats, topicLibScope, 'data-tlscope')}
         ${isPoolMat ? `<select id="topicLibSortSel" class="sel-pill">
           <option value="smart_multi" ${topicLibSort === 'smart_multi' ? 'selected' : ''}>综合排序</option>
@@ -5990,7 +5990,7 @@ function renderCocreate(subNav, ctxs) {
         <h3 class="card-title">待选选题池</h3>
         <button type="button" class="btn btn-sm" data-action="cc-goto-bench">去对标库</button>
       </div>
-      <div style="margin-bottom:8px">${renderSearchPill('ccPoolSearch', '搜池中选题 / 关键词', ccPoolQuery)}</div>
+      <div style="margin-bottom:8px">${renderSearchPill('ccPoolSearch', '搜池中选题', ccPoolQuery)}</div>
       <div id="ccPoolList" class="cc-pool-list">${ccRenderPoolRows(ctxs)}</div>
     </div>
   </div>`;
@@ -7457,9 +7457,9 @@ function _nextFreePublishDate(startStr, occupied) {
 
 async function showClusterKeywordsModal(force = false) {
   openModal(`
-    <div class="modal-head"><h3>AI 归类选题关键词</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-head"><h3>AI 归类选题</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
     <div class="kw-cluster-loading">
-      <div class="card-note">正在调用 CodeBuddy CLI 分析关键词…</div>
+      <div class="card-note">正在调用 CodeBuddy CLI 分析选题…</div>
     </div>
   `);
   let res;
@@ -7467,7 +7467,7 @@ async function showClusterKeywordsModal(force = false) {
     res = await post('/api/topics/cluster-keywords', { force: Boolean(force) });
   } catch (err) {
     openModal(`
-      <div class="modal-head"><h3>AI 归类选题关键词</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+      <div class="modal-head"><h3>AI 归类选题</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
       <div class="kw-cluster-empty">分析失败：${h(err?.message || String(err))}</div>
       <div class="modal-foot"><button class="btn" data-action="close-modal">关闭</button></div>
     `);
@@ -7477,8 +7477,8 @@ async function showClusterKeywordsModal(force = false) {
   if (!groups.length) {
     const warn = res?.warning ? `<div class="tag tag-xs red">${h(res.warning)}</div>` : '';
     openModal(`
-      <div class="modal-head"><h3>AI 归类选题关键词</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
-      <div class="kw-cluster-empty">未发现需要合并的关键词（共 ${Number(res?.total_keywords || 0)} 个）${warn ? `<div style="margin-top:8px">${warn}</div>` : ''}</div>
+      <div class="modal-head"><h3>AI 归类选题</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+      <div class="kw-cluster-empty">未发现需要合并的选题（共 ${Number(res?.total_keywords || 0)} 个）${warn ? `<div style="margin-top:8px">${warn}</div>` : ''}</div>
       <div class="modal-foot"><button class="btn btn-dark" data-action="close-modal">知道了</button></div>
     `);
     return;
@@ -7486,7 +7486,7 @@ async function showClusterKeywordsModal(force = false) {
   const provLabel = res?.provider === 'codebuddy' ? 'CodeBuddy CLI' : '规则归一化';
   openModal(`
     <div class="modal-head">
-      <h3>AI 归类选题关键词（${groups.length} 组）</h3>
+      <h3>AI 归类选题（${groups.length} 组）</h3>
       <div style="display:flex;gap:8px;align-items:center">
         <span class="tag tag-xs">${h(provLabel)}${res?.cached ? ' · 缓存' : ''}</span>
         <button type="button" class="btn btn-sm" id="reclusterKwBtn">重新分析</button>
@@ -7502,7 +7502,7 @@ async function showClusterKeywordsModal(force = false) {
               <input type="checkbox" class="kw-grp-toggle" data-gi="${gi}" checked>
               <span class="kw-cluster-label">标准词</span>
             </label>
-            <input type="text" class="kw-canon-input" data-gi="${gi}" value="${h(g.canonical || '')}" maxlength="40">
+            <input type="text" class="kw-canon-input" data-gi="${gi}" value="${h(g.canonical || '')}" maxlength="80">
             <span class="tag tag-xs">${Number(g.total_count || 0)} 条</span>
             ${g.format ? `<span class="tag tag-xs">形式：${h(g.format)}</span>` : ''}
             ${g.reason ? `<span class="tag tag-xs">${h(g.reason)}</span>` : ''}
@@ -7542,7 +7542,7 @@ async function showClusterKeywordsModal(force = false) {
           payloadGroups.push({ canonical, keywords: kws });
         }
       });
-      if (!payloadGroups.length) return toast('请至少保留一组（不少于 2 个关键词）');
+      if (!payloadGroups.length) return toast('请至少保留一组（不少于 2 个选题）');
       confirmBtn.disabled = true;
       confirmBtn.textContent = '应用中…';
       try {
@@ -7610,12 +7610,12 @@ function showNewEpModal(preselectKw = '') {
           const badge = matCnt > 0 ? `<b>${matCnt}</b>` : `<b class="is-self">自创</b>`;
           return `<button type="button" class="newep-kw-chip${kw === firstKw ? ' active' : ''}" data-newep-kw="${h(kw)}"><span>${h(kw)}</span>${badge}</button>`;
         }).join('')}
-        ${ungrouped.length ? `<button type="button" class="newep-kw-chip is-muted${firstKw === '__none__' ? ' active' : ''}" data-newep-kw="__none__"><span>未设关键词</span><b>${ungrouped.length}</b></button>` : ''}
+        ${ungrouped.length ? `<button type="button" class="newep-kw-chip is-muted${firstKw === '__none__' ? ' active' : ''}" data-newep-kw="__none__"><span>未设选题</span><b>${ungrouped.length}</b></button>` : ''}
       </div>
     </div>` : ''}
     <div class="modal-field">
       <span>本期选题标题</span>
-      <input id="newEpTitle" value="${h(firstKw && firstKw !== '__none__' ? firstKw : '')}" placeholder="输入或选择选题关键词">
+      <input id="newEpTitle" value="${h(firstKw && firstKw !== '__none__' ? firstKw : '')}" placeholder="输入或选择选题">
     </div>
     <div class="modal-field">
       <span style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -9045,21 +9045,21 @@ document.addEventListener('click', async e => {
         if (mode === 'delete_topics') {
           toast(`已删除「${kwLabel}」（移出 ${delCnt} 条选题${updCnt ? `，保留 ${updCnt} 条已排期` : ''}）`);
         } else {
-          toast(`已删除关键词「${kwLabel}」（清理 ${delCnt} 条，更新 ${updCnt} 条）`);
+          toast(`已删除选题「${kwLabel}」（清理 ${delCnt} 条，更新 ${updCnt} 条）`);
         }
       };
       if (info.matCount > 0) {
         const parts = [`${info.matCount} 条对标选题`];
-        if (info.pureCount > 0) parts.push(`${info.pureCount} 条纯关键词`);
+        if (info.pureCount > 0) parts.push(`${info.pureCount} 条纯选题`);
         if (info.lockedCount > 0) parts.push(`${info.lockedCount} 条已排期（保留）`);
         openModal(`
-          <div class="modal-head"><h3>删除选题关键词「${h(kwLabel)}」</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+          <div class="modal-head"><h3>删除选题「${h(kwLabel)}」</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
           <div class="modal-field">
             <span>关联：${h(parts.join(' / '))}</span>
           </div>
           <div class="modal-foot">
             <button type="button" class="btn" data-action="close-modal">取消</button>
-            <button type="button" class="btn" id="kwDelOnlyBtn">仅删关键词</button>
+            <button type="button" class="btn" id="kwDelOnlyBtn">仅删选题标签</button>
             <button type="button" class="btn btn-danger" id="kwDelTopicsBtn">连同移出选题库</button>
           </div>
         `);
@@ -9088,7 +9088,7 @@ document.addEventListener('click', async e => {
         return;
       }
       const ok = await showConfirm({
-        title: '删除选题关键词',
+        title: '删除选题',
         message: `确认删除「${kwLabel}」？`,
         confirmText: '确认删除',
         danger: true,
@@ -9108,8 +9108,8 @@ document.addEventListener('click', async e => {
       const info = window.__kwVariantsMap?.[btn.dataset.showKwVariants];
       if (!info) return;
       const isMulti = (info.raws || []).length > 1;
-      const modalTitle = isMulti ? `查看并统一写法（${info.raws.length} 种）` : '修改选题关键词';
-      const fieldLabel = isMulti ? '统一为（标准词）' : '关键词名称';
+      const modalTitle = isMulti ? `查看并统一写法（${info.raws.length} 种）` : '修改选题';
+      const fieldLabel = isMulti ? '统一为（标准写法）' : '选题内容';
       const btnText = isMulti ? '一键统一' : '保存修改';
       openModal(`
         <div class="modal-head"><h3>${modalTitle}</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
@@ -9121,7 +9121,7 @@ document.addEventListener('click', async e => {
         </div>` : ''}
         <div class="modal-field">
           <span>${fieldLabel}</span>
-          <input id="unifyKwTarget" value="${h(_normalizeKwCasing(info.label))}" maxlength="40" autocomplete="off">
+          <input id="unifyKwTarget" value="${h(_normalizeKwCasing(info.label))}" maxlength="80" autocomplete="off">
         </div>
         <div class="modal-foot">
           <button class="btn" data-action="close-modal">取消</button>
@@ -9139,7 +9139,7 @@ document.addEventListener('click', async e => {
       if (inpEl) { inpEl.focus(); inpEl.select(); inpEl.onkeydown = ev => { if (ev.key === 'Enter' && okBtn) { ev.preventDefault(); okBtn.click(); } }; }
       if (okBtn) okBtn.onclick = async () => {
         const canonical = String($('unifyKwTarget')?.value || '').trim();
-        if (!canonical) return toast('请输入关键词');
+        if (!canonical) return toast('请输入选题');
         okBtn.disabled = true;
         okBtn.textContent = isMulti ? '统一中…' : '保存中…';
         try {
@@ -10055,7 +10055,7 @@ document.addEventListener('click', async e => {
       case 'confirm-create-topic-kw': {
         const rawIn = $('newTopicKwIn')?.value?.trim() || '';
         const keywords = _parseKwInput(rawIn);
-        if (!keywords.length) return toast('请填写选题关键词');
+        if (!keywords.length) return toast('请填写选题');
         const account_scope = $('newTopicKwScope')?.value || scopePrimary();
         const res = await post('/api/topics/create-keyword', { keywords, account_scope });
         topicSub = 'library';
@@ -10065,8 +10065,8 @@ document.addEventListener('click', async e => {
         const added = Number(res?.added || 0);
         const reused = Number(res?.reused || 0);
         if (added && reused) return toast(`已新建 ${added} 个，${reused} 个已存在`);
-        if (reused && !added) return toast('该关键词已存在');
-        return toast(`已新建选题关键词：${keywords.join(' / ')}`);
+        if (reused && !added) return toast('该选题已存在');
+        return toast(`已新建选题：${keywords.join(' / ')}`);
       }
       case 'confirm-edit-topic-kw': {
         const tid = $('editTopicKwTid')?.value?.trim() || '';
@@ -10089,7 +10089,7 @@ document.addEventListener('click', async e => {
         await post('/api/topics/update', { id: tid, patch });
         $('modal').close();
         await loadState();
-        return toast(keywords.length ? `已保存 ${keywords.length} 个关键词` : '已清空关键词');
+        return toast(keywords.length ? `已保存 ${keywords.length} 个选题` : '已清空选题');
       }
       case 'confirm-link-bms': {
         const epId = $('linkBmEpId')?.value?.trim() || '';

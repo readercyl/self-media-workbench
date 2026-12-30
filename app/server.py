@@ -966,7 +966,7 @@ def serve(root, port=0, builder=None, workspace=None):
                         kw_list = [" ".join(str(x or "").split()).strip()[:80] for x in raw_kws_in if str(x or "").strip()]
                     else:
                         kw_str = str(payload.get("keyword") or "").strip()
-                        kw_list = [" ".join(x.split()).strip()[:80] for x in re.split(r"[,，、;；\n]+", kw_str) if x.strip()]
+                        kw_list = [" ".join(x.split()).strip()[:80] for x in re.split(r"[\r\n]+", kw_str) if x.strip()]
                     keyword = kw_list[0] if kw_list else ""
                     added = reused = 0
                     results = []
@@ -1011,10 +1011,10 @@ def serve(root, port=0, builder=None, workspace=None):
                         kw_list = [" ".join(str(x or "").split()).strip()[:80] for x in raw_kws_in if str(x or "").strip()]
                     else:
                         kw_str = str(payload.get("keyword") or "").strip()
-                        kw_list = [" ".join(x.split()).strip()[:80] for x in re.split(r"[,，、;；\n]+", kw_str) if x.strip()]
+                        kw_list = [" ".join(x.split()).strip()[:80] for x in re.split(r"[\r\n]+", kw_str) if x.strip()]
                     kw_list = list(dict.fromkeys(kw_list))[:20]
                     if not kw_list:
-                        raise ValueError("请填写选题关键词")
+                        raise ValueError("请填写选题")
                     allowed_sc = store.scopes()
                     req_sc = payload.get("account_scope")
                     scope = req_sc if req_sc in allowed_sc else allowed_sc[0]
