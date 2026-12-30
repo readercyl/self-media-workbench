@@ -239,17 +239,17 @@ def proofread_and_segment(
             for s in base_segs
         ],
     }
-    prompt = (
-        "你是短视频口播逐字稿校对编辑。请把语音识别初稿校对成「忠实原话、零明显错字、口语短句分明」的干净口播稿。\n"
+    fallback_prompt = (
+        "你是短视频口播逐字稿校对编辑。请把语音识别初稿校对成「忠实原话、零明显错字、一句一行」的干净口播稿。\n"
         "【硬约束】\n"
-        "1. 严格纠错字与专有名词：优先对齐「原帖标题/正文/话题标签」和「术语表标准写法」中的真实拼写（如把 Cloud 校为 Claude、kdexs 校为 Codex、work body/Work个巴 校为 WorkBuddy、A症 校为 Agent 等）；\n"
+        "1. 纠错字与专有名词：优先对齐「原帖标题/正文/话题标签」和「术语表标准写法」中的真实拼写（如 Cloud→Claude、kdexs→Codex、work body/Work个巴→WorkBuddy、A症→Agent 等）；\n"
         "2. 严禁润色、删减、总结或改写说话人的原本口吻和句意，只修正明显识别错字、同音错词和漏标点；\n"
-        "3. 口语化拆段：每条 segment 控制在 1 句自然口播短句（一般 8–32 字），禁止把多句揉成一大坨长段；有 start/end 的输入必须尽量保留对应真实秒数（合并相邻碎片时取首 start 和尾 end，拆分时可按比例估算或沿用原 start/end）；无时间戳的输入 start/end 填 null；\n"
-        "4. 如实记录改动：corrections 列出你实际修改的每一处（wrong 原词、right 改后词、reason 简短原因），没改则留空数组；\n"
-        "5. 拿不准必须标疑：uncertainties 列出听感可疑、疑似漏词/错词或专有名词无法完全确认的位置（sec 可 null、text 摘短片段、reason 简短原因），宁可标出提醒人工复听，也不要瞎编；\n"
-        "6. 不调用工具、不联网。\n\n"
-        "<input_data>\n" + json.dumps(input_payload, ensure_ascii=False) + "\n</input_data>"
+        "3. 一句一行口语拆段：每条 segment 放 1 句自然口播短句（一般 8–32 字），禁止把多句揉成一大坨长段；有 start/end 的输入保留对应真实秒数（仅供内部分析对齐段位，不在界面显示）；无时间戳输入 start/end 填 null；\n"
+        "4. corrections 记录实际修改项（wrong 原词、right 改后词、reason 简短原因），uncertainties 可留空数组（仅在整句疑似乱码时记录）；\n"
+        "5. 不调用工具、不联网。"
     )
+    tpl = paths.load_dissect_prompt("PROOFREAD_PROMPT", data_root) or fallback_prompt
+    prompt = tpl + "\n\n<input_data>\n" + json.dumps(input_payload, ensure_ascii=False) + "\n</input_data>"
 
     label = avail.get("label") or builder
     with tempfile.TemporaryDirectory(prefix="wb-proofread-") as td:

@@ -561,8 +561,8 @@ let uploadingBm = false;
 let downloadingTopicId = '';
 let extractingMatId = '';
 let reportingTopicId = '';
+let dissectingAllId = '';
 let dissectTranscriptView = 'clean';
-let dissectShowTs = true;
 let hookLoopOn = true;
 let hookRate = 1;
 let lastTopicVideoId = 'bmVideo';
@@ -5797,14 +5797,6 @@ function _isBmCut(bm) {
   );
 }
 
-function _fmtSecBadge(sec) {
-  if (typeof sec !== 'number' || !Number.isFinite(sec)) return '';
-  const total = Math.max(0, Math.floor(sec));
-  const mm = String(Math.floor(total / 60)).padStart(2, '0');
-  const ss = String(total % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
-}
-
 function _topicHasDissectArchive(x) {
   return Boolean(
     x?.matchedBm?.mp4_path
@@ -5988,14 +5980,12 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
   const meta = bm?.meta || {};
   const hasVid = Boolean(bm?.mp4_path && bm?.video_url);
   const hasCut = _isBmCut(bm);
+  const coverSrc = bm?.cover_url || m.cover_url || '';
   const orient = meta.orientation || 'portrait';
   const orientCls = orient === 'landscape' ? 'is-landscape' : (orient === 'square' ? 'is-square' : '');
   const transcript = String(m.source_content || m.video_transcript || '').trim();
   const trRaw = String(m.transcript_raw || '').trim();
   const trSegs = Array.isArray(m.transcript_segments) ? m.transcript_segments : [];
-  const trHasTs = trSegs.some(s => typeof s?.start === 'number' && Number.isFinite(s.start));
-  const trCorr = Array.isArray(m.transcript_corrections) ? m.transcript_corrections : [];
-  const trUnc = Array.isArray(m.transcript_uncertainties) ? m.transcript_uncertainties : [];
   const trEngineLabel = (() => {
     const e = String(m.transcript_engine || m.provider || '').trim();
     if (!e) return '';
@@ -6006,6 +5996,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
   const rep = t?.dissect_report || null;
   const repStale = Boolean(rep && rep.has_transcript === false);
   const repReady = Boolean(rep && !repStale);
+  const busyAll = Boolean(t && dissectingAllId === t.id);
   const busyCut = Boolean(bm && dissectingId === bm.id);
   const busyDl = Boolean(t && downloadingTopicId === t.id);
   const busyTr = Boolean(m.id && extractingMatId === m.id);
@@ -6020,32 +6011,24 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
     if (dissectTranscriptView === 'raw' && trRaw) {
       return `<div class="tr-raw-box">${h(trRaw)}</div>`;
     }
-    if (trSegs.length) {
-      return `<div class="tr-lines">${trSegs.map(seg => {
-        const tsTxt = (dissectShowTs && typeof seg.start === 'number')
-          ? `${_fmtSecBadge(seg.start)}${typeof seg.end === 'number' ? `–${_fmtSecBadge(seg.end)}` : ''}`
-          : '';
-        return `<div class="tr-line${seg.uncertain ? ' is-uncertain' : ''}">
-          ${tsTxt ? `<span class="tr-ts">${h(tsTxt)}</span>` : ''}
-          <span style="flex:1;min-width:0">${h(seg.text || '')}</span>
-          ${seg.uncertain ? '<span class="tr-flag">存疑</span>' : ''}
-        </div>`;
-      }).join('')}</div>`;
-    }
-    const splitLines = transcript.split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
-    return `<div class="tr-lines">${splitLines.map(line => `<div class="tr-line"><span>${h(line)}</span></div>`).join('')}</div>`;
+    const cleanLines = trSegs.length
+      ? trSegs.map(s => String(s?.text || '').trim()).filter(Boolean)
+      : transcript.split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
+    return `<div class="tr-lines">${cleanLines.map(line => `<div class="tr-line"><span>${h(line)}</span></div>`).join('')}</div>`;
   };
 
   const step1Done = hasVid && hasCut;
   const step2Done = Boolean(transcript);
   const step3Done = repReady;
   const step4Done = Boolean(ep);
+  const allDissectDone = Boolean(step2Done && step3Done && (!hasVid || step1Done));
+  const showStartPrimary = Boolean(t && !allDissectDone);
 
   const mainCol = `<div class="dissect-main">
     <div class="card">
       <div class="dissect-head">
         <div class="dissect-head-info">
-          ${(bm?.cover_url || m.cover_url) ? `<img class="dissect-head-cover" src="${h(bm?.cover_url || m.cover_url)}" alt="">` : ''}
+          ${coverSrc ? `<img class="dissect-head-cover" src="${h(coverSrc)}" data-zoom="${h(coverSrc)}" alt="" title="点击放大查看封面">` : ''}
           <div class="dissect-head-text">
             <h3 class="dissect-head-title">${h(t?.title || bm?.title || m.title || '未命名视频')}</h3>
             <div class="dissect-meta-row">
@@ -6062,27 +6045,30 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
             ${t ? renderTopicKwPill(t) : ''}
           </div>
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-          ${t ? `<button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务写稿'}</button>` : ''}
+        <div class="dissect-head-actions">
+          ${showStartPrimary
+            ? `<button type="button" class="btn btn-dark btn-sm" data-run-dissect-all="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${busyAll ? 'disabled' : ''}>${busyAll ? '⏳ 拆解中…' : '▶ 开始拆解'}</button>`
+            : (t ? `<button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务写稿'}</button>` : '')}
           ${t ? (isViewingArchive
-            ? `<button type="button" class="btn btn-sm" data-tsub="used" title="返回已使用列表">← 返回已使用</button>`
+            ? `<button type="button" class="btn btn-sm" data-tsub="used" title="返回已使用列表">← 返回</button>`
             : (isInProject
               ? `<button type="button" class="btn btn-sm" data-dissect-dequeue="${h(t.id)}" title="移出活跃拆解队列并归档到「已使用」（原片与拆解内容保留）">移出队列</button>`
               : `<button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="退回选题库并清理本地下载的视频、封面与拆解缓存">退回选题库</button>`)) : ''}
-          ${(t || (m.id && hasVid)) ? `<details class="dissect-more-menu">
+          <details class="dissect-more-menu">
             <summary class="btn btn-sm">⋯</summary>
             <div class="dissect-more-pop">
+              ${showStartPrimary ? `<button type="button" class="btn btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务写稿'}</button>` : ''}
               ${t ? `<button type="button" class="btn btn-sm" data-action="copy-agent-brief" data-topic-id="${h(t.id)}">复制 Agent 交接包</button>` : ''}
               ${m.id && hasVid ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-engine="getnote" ${busyTr ? 'disabled' : ''}>改用 Get笔记重提</button>` : ''}
+              <button type="button" class="btn btn-sm is-danger" data-dissect-delete="1" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-in-project="${isInProject ? '1' : '0'}" data-ep-label="${h(epLabel)}" data-bm-ep="${h(bm?.episode || '')}" data-title="${h(t?.title || bm?.title || m.title || '该素材')}">删除</button>
             </div>
-          </details>` : ''}
-          <button type="button" class="btn btn-sm del-btn" data-dissect-delete="1" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-in-project="${isInProject ? '1' : '0'}" data-ep-label="${h(epLabel)}" data-bm-ep="${h(bm?.episode || '')}" data-title="${h(t?.title || bm?.title || m.title || '该素材')}" title="${isInProject ? '删除项目夹内的对标原片与缓存（会二次确认）' : '删除本地视频、封面与拆解缓存'}">删除</button>
+          </details>
         </div>
       </div>
       <div class="dissect-steps">
         <div class="ds-step ${step1Done ? 'is-done' : 'is-active'}"><b>${step1Done ? '✓' : '1'}</b><span>原片与 3s 帧</span></div>
         <div class="ds-step ${step2Done ? 'is-done' : (hasVid ? 'is-active' : '')}"><b>${step2Done ? '✓' : '2'}</b><span>逐字稿校对</span></div>
-        <div class="ds-step ${step3Done ? 'is-done' : (!step2Done ? 'is-locked' : 'is-active')}"><b>${step3Done ? '✓' : (step2Done ? '3' : '·')}</b><span>口播结构分析</span></div>
+        <div class="ds-step ${step3Done ? 'is-done' : (!step2Done ? 'is-locked' : 'is-active')}"><b>${step3Done ? '✓' : (step2Done ? '3' : '·')}</b><span>内容结构分析</span></div>
         <div class="ds-step ${step4Done ? 'is-done' : (step3Done ? 'is-active' : '')}"><b>${step4Done ? '✓' : '4'}</b><span>建任务写稿</span></div>
       </div>
     </div>
@@ -6097,13 +6083,13 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${hasVid ? `<button type="button" class="btn btn-sm" data-run-dissect="${h(bm.id)}" data-topic-id="${h(t?.id || '')}" ${busyCut ? 'disabled' : ''}>${busyCut ? '⏳ 切片中…' : (hasCut ? '↻ 重切 3s' : '⚡ 切 3s 帧')}</button>` : ''}
           ${hasVid ? `<button type="button" class="btn btn-sm" data-action="zoom-bm-video" data-bm-id="${h(bm.id)}" data-topic-id="${h(t?.id || '')}">全屏观看</button>` : ''}
-          ${!hasVid && t && m.id ? `<button type="button" class="btn btn-dark btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : '📥 下载原片'}</button>` : ''}
+          ${!hasVid && t && m.id ? `<button type="button" class="btn btn-sm" data-download-topic="${h(t.id)}" ${busyDl ? 'disabled' : ''}>${busyDl ? '⏳ 下载中…' : '📥 下载原片'}</button>` : ''}
           ${!hasVid ? `<label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>` : ''}
         </div>
       </div>
       ${hasVid ? `<div class="dissect-video-row">
         <div class="bm-video-box ${orientCls}">
-          <video controls preload="metadata" playsinline src="${h(bm.video_url)}" poster="${h(bm.cover_url || m.cover_url || '')}"></video>
+          <video controls preload="metadata" playsinline src="${h(bm.video_url)}" poster="${h(coverSrc)}"></video>
         </div>
         <div style="flex:1;min-width:220px">
           <div class="dissect-specs" style="margin-top:0">
@@ -6133,7 +6119,14 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
                 </div>`).join('')}
               </div>
             </div>
-          </div>` : ''}
+            ${repReady && rep.hook_quote ? `<div class="hook-quote-bar">
+              <b>开头原话${rep.hook_type ? ` · ${h(rep.hook_type)}` : ''}</b>
+              <span>${h(rep.hook_quote)}</span>
+            </div>` : ''}
+          </div>` : (repReady && rep.hook_quote ? `<div class="hook-quote-bar">
+            <b>开头原话${rep.hook_type ? ` · ${h(rep.hook_type)}` : ''}</b>
+            <span>${h(rep.hook_quote)}</span>
+          </div>` : '')}
         </div>
       </div>` : `<div class="bm-dropzone" id="bmDropzone" data-upload-topic="${h(t?.id || '')}">
         ${m.cover_url ? `<img class="bm-drop-thumb" src="${h(m.cover_url)}" alt="">` : ''}
@@ -6148,80 +6141,55 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
       </div>`}
     </div>
 
-    <div class="card">
-      <div class="card-head">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3 class="card-title">2. 口播逐字稿（校对与分段）</h3>
-          ${trEngineLabel ? `<span class="tag tag-xs">${h(trEngineLabel)}</span>` : ''}
-          ${m.transcript_status ? `<span class="tag tag-xs ${trUnc.length ? 'amber' : (m.transcript_proofread_at ? 'green' : '')}">${h(m.transcript_status)}</span>` : ''}
-          ${trCorr.length ? `<span class="tag tag-xs blue">纠错 ${trCorr.length} 处</span>` : ''}
+    <div class="dissect-split">
+      <div class="card">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 class="card-title">2. 口播逐字稿</h3>
+            ${trEngineLabel ? `<span class="tag tag-xs">${h(trEngineLabel)}</span>` : ''}
+            ${transcript && m.transcript_proofread_at ? `<span class="tag tag-xs green">已校对</span>` : ''}
+          </div>
+          <div class="tr-toolbar">
+            ${m.id ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-engine="auto" ${busyTr || busyAll ? 'disabled' : ''}>${busyTr ? '⏳ 转写中…' : (transcript ? '↻ 重提' : '🎙️ 提取')}</button>` : ''}
+            ${transcript && trRaw ? `<button type="button" class="btn btn-sm" data-tr-view="${dissectTranscriptView === 'raw' ? 'clean' : 'raw'}">${dissectTranscriptView === 'raw' ? '校对稿' : '原始稿'}</button>` : ''}
+            ${transcript ? `<button type="button" class="btn btn-sm" data-copy="${h(transcript)}">复制</button>` : ''}
+          </div>
         </div>
-        <div class="tr-toolbar">
-          ${m.id ? `<button type="button" class="btn ${transcript ? '' : 'btn-dark '}btn-sm" data-extract-mat="${h(m.id)}" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-engine="auto" ${busyTr ? 'disabled' : ''}>${busyTr ? '⏳ 转写校对中…' : (transcript ? '↻ 重提并校对' : (hasVid ? '🎙️ 提取并校对（本地）' : '🎙️ 提取并校对'))}</button>` : ''}
-          ${transcript && trHasTs && dissectTranscriptView !== 'raw' ? `<button type="button" class="btn btn-sm" data-action="toggle-tr-ts">${dissectShowTs ? '隐藏时间' : '显示时间'}</button>` : ''}
-          ${transcript && trRaw ? `<button type="button" class="btn btn-sm" data-tr-view="${dissectTranscriptView === 'raw' ? 'clean' : 'raw'}">${dissectTranscriptView === 'raw' ? '看校对稿' : '看原始稿'}</button>` : ''}
-          ${transcript ? `<button type="button" class="btn btn-sm" data-copy="${h(transcript)}">复制口播稿</button>` : ''}
-        </div>
+        ${transcript ? renderLines() : `<div class="card-note">${m.id ? '暂无逐字稿' : '暂无关联帖子'}</div>`}
       </div>
-      ${transcript ? `
-        ${renderLines()}
-        ${trUnc.length ? `<details class="tr-fold is-warn" open>
-          <summary><span>待人工复听（${trUnc.length} 处）</span><span class="card-note">展开/收起</span></summary>
-          <div class="tr-unc-list">${trUnc.map(u => `<div class="tr-unc-item">
-            ${typeof u.sec === 'number' ? `<span class="tr-ts">${h(_fmtSecBadge(u.sec))}</span>` : ''}
-            <b>${h(u.text || '')}</b>
-            <span class="card-note">${h(u.reason || '')}</span>
-          </div>`).join('')}</div>
-        </details>` : ''}
-        ${trCorr.length ? `<details class="tr-fold">
-          <summary><span>校对改动（${trCorr.length} 处）</span><span class="card-note">展开/收起</span></summary>
-          <div class="tr-diff-chips">${trCorr.map(c => `<span class="tr-diff-chip" title="${h(c.reason || '')}"><del>${h(c.wrong)}</del><span>→</span><ins>${h(c.right)}</ins></span>`).join('')}</div>
-        </details>` : ''}
-      ` : `<div class="card-note">${m.id ? '暂无逐字稿' : '暂无关联帖子'}</div>`}
-    </div>
 
-    ${t ? `<div class="card">
-      <div class="card-head">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3 class="card-title">3. 口播与结构分析</h3>
-          ${!transcript ? '<span class="tag tag-xs">需先提逐字稿</span>' : ''}
-          ${repStale ? '<span class="tag tag-xs amber">旧版无稿推断 · 建议重跑</span>' : ''}
-          ${repReady ? `<span class="tag tag-xs green">${h(rep.provider || 'AI')}${rep.generated_at ? ` · ${h(rep.generated_at)}` : ''}</span>` : ''}
+      ${t ? `<div class="card">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 class="card-title">3. 内容结构分析</h3>
+            ${!transcript ? '<span class="tag tag-xs">需先提逐字稿</span>' : ''}
+            ${repStale ? '<span class="tag tag-xs amber">旧版无稿</span>' : ''}
+            ${repReady ? `<span class="tag tag-xs green">基于逐字稿</span>` : ''}
+          </div>
+          <button type="button" class="btn btn-sm" data-run-dissect-report="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${(!transcript || busyRep || busyAll) ? 'disabled' : ''}>${busyRep ? '⏳ 分析中…' : (rep ? '↻ 重析' : '分析')}</button>
         </div>
-        <button type="button" class="btn ${transcript && !repReady ? 'btn-dark ' : ''}btn-sm" data-run-dissect-report="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${(!transcript || busyRep) ? 'disabled' : ''}>${busyRep ? '⏳ 分析中…' : (rep ? '↻ 重新分析' : '✨ 运行分析')}</button>
-      </div>
-      ${rep ? `<div class="rep-box">
-        ${rep.hook_quote ? `<div class="rep-anchor">
-          <b>开头原话${rep.hook_type ? ` · ${h(rep.hook_type)}` : ''}</b>
-          <span>${h(rep.hook_quote)}</span>
-        </div>` : ''}
-        ${Array.isArray(rep.structure_segments) && rep.structure_segments.length ? `<div class="rep-segs">
-          ${rep.structure_segments.map(seg => `<div class="rep-seg">
-            <em>${h(seg.span || '')}</em>
-            <div><b>${h(seg.part || '')}</b>${seg.detail ? `：${h(seg.detail)}` : ''}</div>
-          </div>`).join('')}
-        </div>` : ''}
-        ${Array.isArray(rep.copyable_lines) && rep.copyable_lines.length ? `<div class="rep-copy-list">
-          ${rep.copyable_lines.map(line => `<div class="rep-copy-item">
-            <span>${h(line)}</span>
-            <button type="button" class="btn btn-sm" data-copy="${h(line)}">复制</button>
-          </div>`).join('')}
-        </div>` : ''}
-        ${Array.isArray(rep.pitfalls) && rep.pitfalls.length ? `<div class="rep-pitfalls">
-          <b>合规与避坑</b>
-          <span>${rep.pitfalls.map(p => `· ${h(p)}`).join('<br>')}</span>
-        </div>` : ''}
-        ${(rep.replication_anchors || rep.script_notes) ? `<details class="tr-fold">
-          <summary><span>复刻备忘</span><span class="card-note">封面 / 标题 / 前3s</span></summary>
-          ${rep.replication_anchors ? `<div class="rep-anchor-grid">
-            <div class="rep-anchor"><b>封面</b><span>${h(rep.replication_anchors.cover || '—')}</span></div>
-            <div class="rep-anchor"><b>标题</b><span>${h(rep.replication_anchors.title || '—')}</span></div>
-            <div class="rep-anchor"><b>前 3 秒</b><span>${h(rep.replication_anchors.hook_3s || '—')}</span></div>
+        ${repReady ? `<div class="rep-box">
+          ${Array.isArray(rep.structure_segments) && rep.structure_segments.length ? `<div>
+            <div class="rep-sec-lbl">段落骨架</div>
+            <div class="rep-segs">
+              ${rep.structure_segments.map(seg => `<div class="rep-seg">
+                <em>${h(seg.span || '')}</em>
+                <div><b>${h(seg.part || '')}</b>${seg.detail ? `：${h(seg.detail)}` : ''}</div>
+              </div>`).join('')}
+            </div>
           </div>` : ''}
-          ${rep.script_notes ? `<div class="rep-anchor" style="margin-top:8px"><b>改稿备忘</b><span>${h(rep.script_notes)}</span></div>` : ''}
-        </details>` : ''}
-      </div>` : `<div class="card-note">${transcript ? '就绪，点击「✨ 运行分析」' : '完成第 2 步后解锁'}</div>`}
-    </div>` : ''}
+          ${Array.isArray(rep.copyable_lines) && rep.copyable_lines.length ? `<div>
+            <div class="rep-sec-lbl">关键原句 / 指令</div>
+            <div class="rep-copy-list">
+              ${rep.copyable_lines.map(line => `<div class="rep-copy-item">
+                <span>${h(line)}</span>
+                <button type="button" class="btn btn-sm" data-copy="${h(line)}">复制</button>
+              </div>`).join('')}
+            </div>
+          </div>` : ''}
+        </div>` : `<div class="card-note">${transcript ? (repStale ? '旧版无稿结果已忽略，点击「重析」' : '就绪，点击「分析」') : '先完成逐字稿'}</div>`}
+      </div>` : ''}
+    </div>
   </div>`;
 
   return subNav + `<div class="dissect-layout">${leftCol}${mainCol}</div>`;
@@ -9913,6 +9881,21 @@ document.addEventListener('click', async e => {
       dissectTranscriptView = btn.dataset.trView === 'raw' ? 'raw' : 'clean';
       return render();
     }
+    if (btn.dataset.runDissectAll) {
+      const tid = btn.dataset.runDissectAll;
+      const bmId = btn.dataset.bmId || '';
+      dissectingAllId = tid;
+      render();
+      try {
+        const res = await post('/api/topics/dissect-all', { id: tid, bm_id: bmId });
+        if (res.task_id) await pollTask(res.task_id, '一键拆解爆款');
+        dissectTranscriptView = 'clean';
+      } finally {
+        dissectingAllId = '';
+        render();
+      }
+      return;
+    }
     if (btn.dataset.runDissectReport) {
       const tid = btn.dataset.runDissectReport;
       const bmId = btn.dataset.bmId || '';
@@ -10492,10 +10475,6 @@ document.addEventListener('click', async e => {
         $('modal').close();
         await loadState();
         return toast(`已从飞书原画拉入 ${res.count} 个文件到「拍摄素材/」`);
-      }
-      case 'toggle-tr-ts': {
-        dissectShowTs = !dissectShowTs;
-        return render();
       }
       case 'copy-agent-brief': {
         const tid = btn.dataset.topicId || activeTopicId;

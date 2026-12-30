@@ -336,20 +336,8 @@ DISSECT_REPORT_SCHEMA = {
             },
         },
         "copyable_lines": {"type": "array", "items": {"type": "string"}},
-        "replication_anchors": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "cover": {"type": "string"},
-                "title": {"type": "string"},
-                "hook_3s": {"type": "string"},
-            },
-            "required": ["cover", "title", "hook_3s"],
-        },
-        "pitfalls": {"type": "array", "items": {"type": "string"}},
-        "script_notes": {"type": "string"},
     },
-    "required": ["hook_quote", "hook_type", "structure_segments", "copyable_lines", "replication_anchors", "pitfalls", "script_notes"],
+    "required": ["hook_quote", "hook_type", "structure_segments", "copyable_lines"],
 }
 
 COCREATE_QUESTIONS_SCHEMA = {

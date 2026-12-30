@@ -108,6 +108,39 @@ def voice_guide_path(data_root: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
+def dissect_prompts_path(data_root: Optional[Path] = None) -> Optional[Path]:
+    """Locate the single-source dissect prompt template file (optional Skill reference)."""
+    env_dp = os.environ.get("WORKBENCH_DISSECT_PROMPTS", "").strip()
+    if env_dp:
+        p = Path(env_dp).expanduser().resolve()
+        return p if p.is_file() else None
+    ws = get_workspace(data_root)
+    for cand in (
+        ws / "dissect_prompts.md",
+        ws / "skills/拆爆款/references/校对与分析模板.md",
+    ):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def load_dissect_prompt(block_name: str, data_root: Optional[Path] = None) -> str:
+    """Extract content between <!-- {block_name}_START --> and <!-- {block_name}_END -->."""
+    tpl_path = dissect_prompts_path(data_root)
+    if not tpl_path:
+        return ""
+    try:
+        raw = tpl_path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    start_mark = f"<!-- {block_name}_START -->"
+    end_mark = f"<!-- {block_name}_END -->"
+    if start_mark not in raw or end_mark not in raw:
+        return ""
+    body = raw.split(start_mark, 1)[1].split(end_mark, 1)[0].strip()
+    return body
+
+
 def whisper_model_path(data_root: Optional[Path] = None, configured: str = "") -> Optional[Path]:
     """Locate a local faster-whisper CTranslate2 model directory (must contain model.bin)."""
     def _valid(cand: Path) -> Optional[Path]:

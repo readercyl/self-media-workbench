@@ -1195,6 +1195,51 @@ class DissectAndTranscribeTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"WORKBENCH_WHISPER_MODEL": ""}):
                 self.assertEqual(transcribe.paths.whisper_model_path(configured=str(cfg_dir)), cfg_dir.resolve())
 
+    def test_load_dissect_prompt_reads_skill_template(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            data_root = ws / "数据"
+            tpl_dir = ws / "skills" / "拆爆款" / "references"
+            data_root.mkdir(parents=True)
+            tpl_dir.mkdir(parents=True)
+            (tpl_dir / "校对与分析模板.md").write_text(
+                "<!-- PROOFREAD_PROMPT_START -->\n测试校对模板\n<!-- PROOFREAD_PROMPT_END -->\n"
+                "<!-- ANALYSIS_PROMPT_START -->\n测试分析模板\n<!-- ANALYSIS_PROMPT_END -->\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"WORKBENCH_DISSECT_PROMPTS": ""}):
+                transcribe.paths.set_workspace(None)
+                self.assertEqual(transcribe.paths.load_dissect_prompt("PROOFREAD_PROMPT", data_root), "测试校对模板")
+                self.assertEqual(transcribe.paths.load_dissect_prompt("ANALYSIS_PROMPT", data_root), "测试分析模板")
+
+    def test_dissect_pipeline_skips_completed_steps(self):
+        with tempfile.TemporaryDirectory() as td:
+            data_root = Path(td) / "数据"
+            data_root.mkdir()
+            store_mod.initialize(data_root, builder="none")
+            st = Store(data_root)
+            try:
+                m = st.material({
+                    "url": "https://www.xiaohongshu.com/explore/abc123def456abc123def457",
+                    "title": "已完成视频",
+                    "source_content": "第一句。\n第二句。",
+                    "transcript_proofread_at": "2026-12-30T12:00:00+00:00",
+                })
+                tp, _ = st.simple_topic("已完成选题", [m["id"]], "material")
+                st.decide(tp["id"], {"dissect_report": {
+                    "hook_quote": "第一句。", "hook_type": "直接开头",
+                    "structure_segments": [{"span": "0-3s", "part": "开场", "detail": "抛主题"}],
+                    "copyable_lines": ["第一句。"], "has_transcript": True,
+                }})
+                mgr = jobs.Jobs(data_root)
+                with mock.patch.object(mgr, "extract", side_effect=AssertionError("should skip extract")), \
+                     mock.patch.object(mgr, "dissect_report", side_effect=AssertionError("should skip analysis")):
+                    res = mgr.dissect_pipeline(st, {"id": "task:p", "kind": "dissect_pipeline", "payload": {"topic_id": tp["id"], "builder": "none"}})
+                self.assertEqual(res["status"], "success")
+                self.assertTrue(res["has_transcript"])
+            finally:
+                st.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

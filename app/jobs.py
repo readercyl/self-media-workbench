@@ -20,7 +20,7 @@ from library import atomic_json, extract_hashtags, now, original_title, read_jso
 from store import Store, normalize_scopes
 
 _FAST_JOB_KINDS = frozenset({"connection", "analyze_topic", "download_media", "prediction_run", "cocreate_run"})
-_HEAVY_JOB_KINDS = frozenset({"metrics_refresh", "metrics_briefing", "publish_prefill", "extract", "generate", "dissect_report", "prediction_retrain"})
+_HEAVY_JOB_KINDS = frozenset({"metrics_refresh", "metrics_briefing", "publish_prefill", "extract", "generate", "dissect_report", "dissect_pipeline", "prediction_retrain"})
 
 
 def _same_family(a, b):
@@ -147,6 +147,8 @@ class Jobs:
                 result = self.analyze_topic(store, task)
             elif task["kind"] == "dissect_report":
                 result = self.dissect_report(store, task)
+            elif task["kind"] == "dissect_pipeline":
+                result = self.dissect_pipeline(store, task)
             elif task["kind"] == "cocreate_run":
                 result = self.cocreate_run(store, task)
             elif task["kind"] == "download_media":
@@ -188,7 +190,7 @@ class Jobs:
                         "last_status": "failed",
                         "last_error": message[:240],
                     })
-                if task["kind"] in ("generate", "connection", "analyze_topic", "dissect_report", "cocreate_run"):
+                if task["kind"] in ("generate", "connection", "analyze_topic", "dissect_report", "dissect_pipeline", "cocreate_run"):
                     is_validation = isinstance(e, ValueError) and any(
                         kw in message for kw in ("不存在", "暂无参考素材", "缺少", "请选择", "过长", "格式不正确", "未找到")
                     )
@@ -838,45 +840,29 @@ class Jobs:
         )
         ctx = {
             "选题标题": topic.get("title") or "",
-            "既有选题分析": topic.get("analysis") or {},
-            "账号方向": store.config().get("direction", ""),
-            "当前生产指令": self._read_live_directives(),
             "原视频技术规格": {
                 "时长秒": bm_meta.get("duration_sec") or (m0 or {}).get("duration_sec"),
-                "宽高": f"{bm_meta.get('width', '')}x{bm_meta.get('height', '')}",
                 "画幅": bm_meta.get("orientation") or "",
-                "横竖屏建议": bm_meta.get("orientation_hint") or "",
-                "节拍": bm_meta.get("pace_tag") or "",
-                "产线建议": bm_meta.get("route_hint") or "",
             },
-            "原帖元数据": {
-                "标题": (m0 or {}).get("title") or "",
-                "作者": (m0 or {}).get("author") or "",
-                "粉丝数": (m0 or {}).get("author_fans"),
-                "互动": (m0 or {}).get("metrics") or {},
-                "正文": (m0 or {}).get("content") or "",
-                "话题": (m0 or {}).get("hashtags") or [],
-            },
+            "原帖标题": (m0 or {}).get("title") or "",
             "已校对逐字稿": transcript_for_ai[:10000],
         }
-        prompt = (
-            "你是短视频口播拆解编辑。现在已拿到核对分段后的真实口播逐字稿，请严格基于逐字稿原文做实用拆解（严禁编造逐字稿里没说的内容）。\n"
+        fallback_tpl = (
+            "你是短视频内容结构拆解编辑。请严格基于校对后的真实逐字稿做精简、直接可用的结构拆解（严禁编造逐字稿里没说的内容）。\n"
             "输出字段要求：\n"
             "1. hook_quote：原片前 3–5 秒的实际口播原话（直接摘录逐字稿开头，不要改写）；\n"
-            "2. hook_type：4–8 字短标签概括开头套路（如「痛点设问」「反常识转折」「结果前置」「直接给干货」）；\n"
-            "3. structure_segments：按逐字稿真实内容拆 3—6 段骨架（有时间戳必须对齐真实秒数，如 0-5s、5-55s、55-85s、85-95s；part 写段落作用；detail 用大白话写清这段具体说了什么，不要漏掉第二条指令或关键转折）；\n"
-            "4. copyable_lines：摘录原片中可直接拿来参考/改写的提示词指令、金句或核心句原文（1—6 条，原样引用）；\n"
-            "5. replication_anchors：简洁填 cover（封面参考点）、title（标题保留词/改法）、hook_3s（前 3 秒怎么拍怎么开口），每项控制在 1—2 句干货，不写废话套话；\n"
-            "6. pitfalls：逐条检查合规与避坑点（例如原稿出现 GPT/Gemini/Codex/Claude 等敏感词、含「评论区留言/私信/进群」等站外导流风险、画幅或节奏问题；没有就给 1 条最关键的改拍注意点）；\n"
-            "7. script_notes：给下一步 A 轨改稿的一句话实用备忘（比如哪些句子太书面/哪些信息要前移）。\n"
-            "不调用工具或联网。\n\n"
-            "<input_data>\n" + json.dumps(ctx, ensure_ascii=False) + "\n</input_data>"
+            "2. hook_type：4–8 字短标签概括开头套路（如「痛点设问」「反常识转折」「结果前置」「栏目开场设题」）；\n"
+            "3. structure_segments：按逐字稿真实内容拆 3—6 段骨架（有时间戳时对齐真实短段位，如 0–6s、6–23s、23–37s；part 写简短段落作用；detail 用大白话精炼写出这一段具体讲了什么，不漏关键步骤或第二条指令，不写空泛套话）；\n"
+            "4. copyable_lines：摘录原片中可直接拿来参考或抄用的提示词指令、核心步骤或金句原文（1—6 条，原样引用，精炼不凑数）；\n"
+            "不调用工具、不联网。"
         )
+        tpl = transcribe.paths.load_dissect_prompt("ANALYSIS_PROMPT", self.root) or fallback_tpl
+        prompt = tpl + "\n\n<input_data>\n" + json.dumps(ctx, ensure_ascii=False) + "\n</input_data>"
         builder = pl["builder"]
         info = engines.availability(builder)
         prov = info.get("provider") or builder
         lbl = info.get("label") or "CodeBuddy CLI"
-        self.progress(task, f"正在调用 {lbl} 分析口播与结构…", 45)
+        self.progress(task, f"正在调用 {lbl} 分析内容结构…", 82 if pl.get("_from_pipeline") else 45)
         with tempfile.TemporaryDirectory(prefix="ai-media-dissect-") as tmpdir:
             res = engines.run(builder, prompt, engines.DISSECT_REPORT_SCHEMA, Path(tmpdir), timeout=150)
         report = {
@@ -884,18 +870,105 @@ class Jobs:
             "hook_type": str(res.get("hook_type") or "").strip()[:24],
             "structure_segments": [s for s in (res.get("structure_segments") or []) if isinstance(s, dict)][:8],
             "copyable_lines": [str(x).strip() for x in (res.get("copyable_lines") or []) if str(x).strip()][:8],
-            "replication_anchors": res.get("replication_anchors") if isinstance(res.get("replication_anchors"), dict) else {},
-            "pitfalls": [str(x).strip() for x in (res.get("pitfalls") or []) if str(x).strip()][:6],
-            "script_notes": str(res.get("script_notes") or "").strip(),
             "has_transcript": True,
             "transcript_engine": str((m0 or {}).get("transcript_engine") or ""),
             "provider": lbl,
             "generated_at": dissect.time_iso(),
         }
         store.decide(tid, {"dissect_report": report})
-        self.record_service("ai:connection", {"status": "success", "provider": prov, "label": lbl, "message": "口播与结构分析完成", "checked_at": now()})
-        self.progress(task, "口播与结构分析完成", 100)
+        self.record_service("ai:connection", {"status": "success", "provider": prov, "label": lbl, "message": "内容结构分析完成", "checked_at": now()})
+        self.progress(task, "内容结构分析完成", 100)
         return {"topic_id": tid, "dissect_report": report}
+
+    def dissect_pipeline(self, store, task):
+        """One-click orchestrator: media download -> 0-3s hook cut -> Whisper/GetNote + proofread -> structure analysis."""
+        pl = task["payload"]
+        tid = str(pl.get("topic_id") or "").strip()
+        bm_id = str(pl.get("bm_id") or "").strip()
+        builder = str(pl.get("builder") or store.config().get("builder") or "none")
+        force = bool(pl.get("force", False))
+        topic = store.get("topics", tid)
+        if not topic:
+            raise ValueError("选题不存在")
+        refs = [store.get("materials", rid) for rid in (topic.get("references") or [])]
+        refs = [m for m in refs if m]
+        m0 = refs[0] if refs else None
+        mid = str((m0 or {}).get("id") or "")
+
+        proj_dir = metrics.project_dir(self.root)
+        cache_dir = self.root / ".ai" / "dissect_cache"
+        bms = dissect.scan_local_benchmarks(proj_dir, cache_dir)
+        bm = next((b for b in bms if (bm_id and b["id"] == bm_id) or (topic.get("bm_id") and b["id"] == topic.get("bm_id")) or b.get("topic_id") == tid), None)
+
+        warnings = []
+        # Step 1a: download video if missing locally and remote URL exists
+        if not (bm and bm.get("mp4_path") and Path(bm["mp4_path"]).is_file()):
+            if m0 and (m0.get("video_play_url") or m0.get("cover_url")):
+                self.progress(task, "1/3 正在下载原片与封面…", 15)
+                try:
+                    dl_res = self.download_media(store, {**task, "payload": {"topic_id": tid, "material_id": mid, "force": False}})
+                    bm = dl_res.get("benchmark") or bm
+                    warnings.extend(dl_res.get("warnings") or [])
+                except Exception as e:
+                    warnings.append(f"原片下载未成功（{engines.safe_error(str(e))}），将尝试 Get笔记 提取逐字稿")
+            else:
+                warnings.append("无本地原片与直链，将尝试 Get笔记 提取逐字稿")
+
+        # Step 1b: ensure 0-3s hook clip & 3 frames exist when local MP4 is present
+        if bm and bm.get("mp4_path") and Path(bm["mp4_path"]).is_file() and (force or not bm.get("dissected")):
+            self.progress(task, "1/3 正在切前 3 秒与三帧…", 32)
+            try:
+                dissect.dissect_benchmark(proj_dir, cache_dir, bm["id"])
+                fresh = dissect.scan_local_benchmarks(proj_dir, cache_dir)
+                bm = next((x for x in fresh if x["id"] == bm["id"]), bm)
+            except Exception as e:
+                warnings.append(f"前 3 秒切片未完成（{e}）")
+        if bm and bm.get("id"):
+            store.decide(tid, {"bm_id": bm["id"], "need_dissect": True})
+
+        # Step 2: extract & proofread transcript if missing or forced
+        m0 = store.get("materials", mid) if mid else None
+        has_tr = bool(m0 and str(m0.get("source_content") or m0.get("video_transcript") or "").strip())
+        if m0 and (force or not has_tr or not m0.get("transcript_proofread_at")):
+            self.progress(task, "2/3 正在转写与校对逐字稿…", 52)
+            ext_res = self.extract(store, {**task, "payload": {
+                "material_id": mid,
+                "topic_id": tid,
+                "bm_id": str((bm or {}).get("id") or ""),
+                "engine": "auto",
+                "retry": force,
+            }})
+            warnings.extend(ext_res.get("warnings") or [])
+            m0 = store.get("materials", mid) or m0
+            has_tr = bool(str(m0.get("source_content") or m0.get("video_transcript") or "").strip())
+
+        if not has_tr:
+            raise ValueError("未能提取到有效逐字稿，请先上传本地 MP4 或检查链接")
+
+        # Step 3: run grounded content structure analysis
+        topic_now = store.get("topics", tid) or topic
+        cur_rep = topic_now.get("dissect_report")
+        need_rep = force or not cur_rep or cur_rep.get("has_transcript") is False
+        rep_out = cur_rep
+        if need_rep:
+            self.progress(task, "3/3 正在分析内容结构…", 82)
+            rep_res = self.dissect_report(store, {**task, "payload": {
+                "topic_id": tid,
+                "bm_id": str((bm or {}).get("id") or ""),
+                "builder": builder,
+                "_from_pipeline": True,
+            }})
+            rep_out = rep_res.get("dissect_report")
+
+        self.progress(task, "已完成一键拆解", 100)
+        return {
+            "status": "success",
+            "topic_id": tid,
+            "bm_id": str((bm or {}).get("id") or ""),
+            "has_transcript": has_tr,
+            "dissect_report": rep_out,
+            "warnings": warnings,
+        }
 
     def _read_voice_guide(self):
         try:

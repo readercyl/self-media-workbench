@@ -1316,6 +1316,17 @@ def serve(root, port=0, builder=None, workspace=None):
                         raise ValueError("选题不存在")
                     engines.resolve(settings["builder"])
                     return self.reply({"task_id": manager.submit("analyze_topic", {"topic_id": tid, "builder": settings["builder"]})}, 202)
+                if route_path == "/api/topics/dissect-all":
+                    tid = str(payload.get("id") or "").strip()
+                    if not tid or not store.get("topics", tid):
+                        raise ValueError("选题不存在")
+                    engines.resolve(settings["builder"])
+                    return self.reply({"task_id": manager.submit("dissect_pipeline", {
+                        "topic_id": tid,
+                        "bm_id": str(payload.get("bm_id") or "").strip(),
+                        "builder": settings["builder"],
+                        "force": bool(payload.get("force", False)),
+                    })}, 202)
                 if route_path == "/api/topics/dissect-report":
                     tid = str(payload.get("id") or "").strip()
                     tp_doc = store.get("topics", tid) if tid else None
