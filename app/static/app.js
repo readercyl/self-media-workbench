@@ -5844,7 +5844,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
     </div>
     ${archivedCtxs.length ? `<details class="card cc-panel dissect-archive-box"${isViewingArchive ? ' open' : ''}>
       <summary class="dissect-archive-sum"><span>已归档拆解</span><span class="card-note">${archivedCtxs.length}</span></summary>
-      <div class="bm-list" style="margin-top:8px">
+      <div class="bm-list dissect-archive-list" style="margin-top:8px">
         ${archivedCtxs.map(renderQueueItem).join('')}
       </div>
     </details>` : ''}

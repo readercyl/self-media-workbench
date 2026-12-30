@@ -2739,6 +2739,11 @@ button.scope-tag:hover{filter:brightness(.95)}
 .dissect-archive-sum::-webkit-details-marker { display: none; }
 .dissect-archive-sum::before { content: '▸ '; color: var(--muted); font-size: 11px; margin-right: 4px; }
 .dissect-archive-box[open] .dissect-archive-sum::before { content: '▾ '; }
+.dissect-archive-list {
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
 @media (max-width: 960px) {
   .dissect-layout { grid-template-columns: 1fr; }
 }
