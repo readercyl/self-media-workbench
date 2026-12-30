@@ -2535,6 +2535,52 @@ button.scope-tag:hover{filter:brightness(.95)}
   line-height: 1.45;
   word-break: break-word;
 }
+.tlib-kw-self-note.is-full {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}
+.tlib-kw-note-fold {
+  min-width: 0;
+}
+.tlib-kw-note-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+  line-height: 1.4;
+  user-select: none;
+}
+.tlib-kw-note-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.tlib-kw-note-prev {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tlib-kw-note-tog {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--blue);
+  font-weight: var(--fw-medium);
+}
+.tlib-kw-note-tog::after {
+  content: '展开';
+}
+.tlib-kw-note-fold[open] .tlib-kw-note-prev {
+  display: none;
+}
+.tlib-kw-note-fold[open] > summary {
+  justify-content: flex-end;
+}
+.tlib-kw-note-fold[open] .tlib-kw-note-tog::after {
+  content: '收起';
+}
 .tlib-kw-self-acts {
   display: flex;
   align-items: center;

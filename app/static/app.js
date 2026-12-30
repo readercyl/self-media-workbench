@@ -4718,7 +4718,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                         return `<div class="tlib-kw-self-item">
                           <div class="tlib-kw-self-body">
                             ${showTitle ? `<div class="tlib-kw-self-title">${h(t.title)}</div>` : ''}
-                            ${t.note ? `<div class="tlib-kw-self-note">${h(t.note)}</div>` : ''}
+                            ${_renderSelfNote(t.note)}
                           </div>
                           <div class="tlib-kw-self-acts">
                             <button type="button" class="mt-op-pill copy-ico-btn" data-copy="${h(t.title || g.label)}" title="复制选题标题">${ICO_COPY}<span>复制</span></button>
@@ -4806,7 +4806,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
               </div>
               ${isUsed ? renderTopicUsedKwPill(t) : renderTopicKwPill(t)}
               <div class="xhs-title" title="${h(t.title)}">${h(t.title)}</div>
-              ${t.note ? `<div class="tlib-kw-self-note">${h(t.note)}</div>` : ''}
+              ${_renderSelfNote(t.note)}
               <div class="xhs-foot">
                 <button type="button" class="${x.matchedEp ? 'is-scheduled' : 'is-add'}" data-bind-schedule="${h(t.id)}">${x.matchedEp ? '改任务' : '→ 建任务'}</button>
                 <button type="button" class="copy-ico-btn" data-copy="${h(t.title)}" title="复制选题标题" aria-label="复制选题标题">${ICO_COPY}</button>
@@ -4884,7 +4884,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                     <button type="button" class="mt-op-pill copy-ico-btn" data-copy="${h(titleText)}" title="复制选题标题" aria-label="复制选题标题">${ICO_COPY}<span>复制</span></button>
                   </div>
                   <div class="mt-title" title="${h(titleText)}">${h(titleText)}</div>
-                  ${t.note ? `<div class="tlib-kw-self-note">${h(t.note)}</div>` : ''}
+                  ${_renderSelfNote(t.note)}
                 </div>
               </td>
               <td>
@@ -5258,6 +5258,19 @@ function drawCompareArrows() {
     }
     svg.innerHTML = defs + paths.join('');
   }
+}
+
+function _renderSelfNote(note) {
+  const s = String(note || '').trim();
+  if (!s) return '';
+  if (s.length <= 36 && !s.includes('\n')) {
+    return `<div class="tlib-kw-self-note">${h(s)}</div>`;
+  }
+  const preview = s.replace(/\s+/g, ' ');
+  return `<details class="tlib-kw-note-fold">
+    <summary><span class="tlib-kw-note-prev">${h(preview)}</span><span class="tlib-kw-note-tog"></span></summary>
+    <div class="tlib-kw-self-note is-full">${h(s)}</div>
+  </details>`;
 }
 
 function _rhoGrade(rho, n) {
