@@ -4348,6 +4348,107 @@ function showSplitTopicGroupModal(nk) {
   };
 }
 
+function showDeriveTopicModal({ topicIds = [], baseLabel = '' } = {}) {
+  const ctxMap = new Map(buildTopicContexts().map(x => [x.topic.id, x]));
+  const rows = topicIds.map(id => ctxMap.get(id)).filter(Boolean);
+  if (!rows.length) return toast('未找到源选题');
+  const cleanBase = String(baseLabel || '').replace(/\s+/g, ' ').trim();
+  const prefill = cleanBase ? `${cleanBase}·` : '';
+  const hasMulti = rows.length >= 2;
+  openModal(`
+    <div class="modal-head"><h3>${cleanBase ? `衍生子选题「${h(cleanBase)}」` : '衍生子选题'}</h3><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-field">
+      <span>${hasMulti ? '选择要衍生的源素材' : '源素材'}</span>
+      <div class="derive-src-list" id="deriveSrcList">
+        ${rows.map((x, idx) => {
+          const t = x.topic;
+          const m = x.m0 || {};
+          const dur = m.id ? materialDurText(m) : (m.duration_text || '');
+          const title = t.title || m.title || '无标题';
+          return `<label class="derive-src-row${idx === 0 ? ' is-selected' : ''}">
+            ${hasMulti ? `<input type="radio" name="deriveSrcTid" value="${h(t.id)}"${idx === 0 ? ' checked' : ''}>` : `<input type="hidden" name="deriveSrcTid" value="${h(t.id)}">`}
+            ${m.id ? renderCoverBox(m.cover_url, 'tlib-kw-cover', title) : `<span class="tag blue">自创</span>`}
+            <div class="split-topic-info">
+              <div class="split-topic-title" title="${h(title)}">${h(title)}</div>
+              <div class="split-topic-meta">
+                ${m.author ? `<span>${h(m.author)}</span>` : ''}
+                ${dur ? `<span class="mt-dur-pill">${h(dur)}</span>` : ''}
+              </div>
+            </div>
+          </label>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="modal-field">
+      <span>新选题（每行一条，支持逗号、顿号）</span>
+      <textarea id="deriveTopicKwIn" class="derive-kw-ta" rows="3" placeholder="${h(cleanBase ? `如：\n${cleanBase}·角度1\n${cleanBase}·角度2` : '每行输入一个选题（词或一句话均可）')}">${h(prefill)}</textarea>
+      <span class="card-note">会生成独立的选题记录并保留原素材关联，各自建任务互不覆盖排期</span>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" data-action="close-modal">取消</button>
+      <button type="button" class="btn btn-dark" id="confirmDeriveTopicBtn">确认衍生</button>
+    </div>
+  `);
+  const srcListEl = $('deriveSrcList');
+  if (hasMulti && srcListEl) {
+    srcListEl.querySelectorAll('input[type="radio"]').forEach(r => {
+      r.addEventListener('change', () => {
+        srcListEl.querySelectorAll('.derive-src-row').forEach(el => el.classList.toggle('is-selected', el.contains(r) && r.checked));
+      });
+    });
+  }
+  const ta = $('deriveTopicKwIn');
+  const okBtn = $('confirmDeriveTopicBtn');
+  if (ta) {
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        okBtn?.click();
+      }
+    });
+  }
+  if (okBtn) okBtn.onclick = async () => {
+    const picked = hasMulti
+      ? (document.querySelector('#deriveSrcList input[name="deriveSrcTid"]:checked')?.value || '')
+      : (document.querySelector('#deriveSrcList input[name="deriveSrcTid"]')?.value || rows[0].topic.id);
+    if (!picked) return toast('请选择源素材');
+    const seen = new Set();
+    const lines = [];
+    for (const raw of String(ta?.value || '').split(/\r?\n+/)) {
+      const v = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!v || (prefill && v === prefill)) continue;
+      const k = v.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        lines.push(v);
+      }
+      if (lines.length >= 20) break;
+    }
+    if (!lines.length) {
+      ta?.focus();
+      return toast('请填写至少一条衍生选题');
+    }
+    okBtn.disabled = true;
+    okBtn.textContent = '衍生中…';
+    try {
+      const res = await post('/api/topics/derive', { source_topic_id: picked, keywords: lines });
+      $('modal').close();
+      await loadState();
+      const added = Number(res?.added || 0);
+      const reused = Number(res?.reused || 0);
+      if (added && reused) return toast(`已衍生 ${added} 条独立选题（${reused} 条已存在）`);
+      if (reused && !added) return toast('该衍生选题已存在');
+      return toast(`已衍生 ${added} 条独立选题`);
+    } catch (err) {
+      okBtn.disabled = false;
+      okBtn.textContent = '确认衍生';
+      toast(`衍生失败：${err?.message || String(err)}`, 4000, 'error');
+    }
+  };
+}
+
 function buildTopicLibData(backlogCtxs) {
   const q = topicLibQuery.trim().toLowerCase();
   const list = backlogCtxs.filter(x => {
@@ -4620,7 +4721,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
             </div>
             <div class="tlib-kw-col-time" title="${h(g.latestTs && !Number.isNaN(new Date(g.latestTs).getTime()) ? new Date(g.latestTs).toLocaleString('zh-CN', { hour12: false }) : '')}">${h(fmtCheckTime(g.latestTs) || '—')}</div>
             <div class="tlib-kw-col-ops">
-              ${(!isUsed && g.nk !== '__none__') ? `${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
+              ${(!isUsed && g.nk !== '__none__') ? `<button type="button" class="btn btn-sm" data-derive-kw-group="${h(g.nk)}" title="基于素材衍生新的独立子选题">衍生</button>${canSplit ? `<button type="button" class="btn btn-sm" data-split-kw-group="${h(g.nk)}" title="把素材拆成不同选题">拆分</button>` : ''}<button type="button" class="btn btn-dark btn-sm" data-newep-pick-kw="${h(g.label)}">→ 建任务</button><button type="button" class="btn btn-sm del-btn" data-del-kw-group="${h(g.nk)}" title="删除选题">删除</button>` : ''}
             </div>
           </div>
         </div>`;
@@ -4756,6 +4857,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                     ${renderTopicKwPill(t)}
                     <div class="mt-actions is-stack">
                       <button type="button" class="${x.matchedEp ? 'is-scheduled' : 'is-add'}" data-bind-schedule="${h(t.id)}">${x.matchedEp ? '改任务' : '→ 建任务'}</button>
+                      <button type="button" class="btn btn-sm" data-derive-topic="${h(t.id)}" title="基于此选题再衍生独立子选题">衍生</button>
                       <button type="button" class="del-btn" data-topic-del="${h(t.id)}">移出</button>
                     </div>
                   </div>
@@ -4816,6 +4918,7 @@ function renderTopicLibBody(backlogCtxs, mode = 'library') {
                   ${renderTopicKwPill(t)}
                   <div class="mt-actions is-stack">
                     <button type="button" class="${x.matchedEp ? 'is-scheduled' : 'is-add'}" data-bind-schedule="${h(t.id)}">${x.matchedEp ? '改任务' : '→ 建任务'}</button>
+                    <button type="button" class="btn btn-sm" data-derive-topic="${h(t.id)}" title="基于此素材再衍生独立子选题">衍生</button>
                     <button type="button" class="del-btn" data-topic-del="${h(t.id)}">移出</button>
                   </div>
                 </div>
@@ -9151,6 +9254,16 @@ document.addEventListener('click', async e => {
     if (btn.dataset.usedOrigin) { usedOriginFilter = btn.dataset.usedOrigin; saveUIState(); return render(); }
     if (btn.dataset.tlview) { if (topicSub === 'used') { usedLibView = btn.dataset.tlview === 'card' ? 'card' : 'list'; } else { topicLibView = btn.dataset.tlview; } saveUIState(); return render(); }
     if (btn.dataset.newepPickKw) { return showNewEpModal(btn.dataset.newepPickKw); }
+    if (btn.dataset.deriveKwGroup) {
+      const info = window.__kwVariantsMap?.[btn.dataset.deriveKwGroup];
+      if (!info) return;
+      return showDeriveTopicModal({ topicIds: info.topicIds || [], baseLabel: _normalizeKwCasing(info.label || info.raws?.[0] || '') });
+    }
+    if (btn.dataset.deriveTopic) {
+      const tid = btn.dataset.deriveTopic;
+      const t = (state?.topics || []).find(x => x.id === tid);
+      return showDeriveTopicModal({ topicIds: [tid], baseLabel: _normalizeKwCasing(_topicEffectiveKw(t) || '') });
+    }
     if (btn.dataset.splitKwGroup) { return showSplitTopicGroupModal(btn.dataset.splitKwGroup); }
     if (btn.dataset.delKwGroup) {
       const info = window.__kwVariantsMap?.[btn.dataset.delKwGroup];

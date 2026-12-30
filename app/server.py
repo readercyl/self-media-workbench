@@ -1026,6 +1026,25 @@ def serve(root, port=0, builder=None, workspace=None):
                         added += int(created)
                         reused += int(not created)
                     return self.reply({"added": added, "reused": reused, "topic_ids": results, "keywords": kw_list})
+                if route_path == "/api/topics/derive":
+                    sid = str(payload.get("source_topic_id") or "").strip()
+                    raw_kws_in = payload.get("keywords")
+                    if isinstance(raw_kws_in, list):
+                        kw_list = [" ".join(str(x or "").split()).strip()[:80] for x in raw_kws_in if str(x or "").strip()]
+                    else:
+                        kw_str = str(payload.get("keyword") or "").strip()
+                        kw_list = [" ".join(x.split()).strip()[:80] for x in re.split(r"[\r\n]+", kw_str) if x.strip()]
+                    kw_list = list(dict.fromkeys(kw_list))[:20]
+                    if not kw_list:
+                        raise ValueError("请填写衍生选题")
+                    added = reused = 0
+                    results = []
+                    for kw_item in kw_list:
+                        topic, created = store.derive_topic(sid, kw_item)
+                        results.append(topic["id"])
+                        added += int(created)
+                        reused += int(not created)
+                    return self.reply({"added": added, "reused": reused, "topic_ids": results, "keywords": kw_list})
                 if route_path == "/api/topics/remove-material":
                     mid = str(payload.get("material_id") or "").strip()
                     res = store.remove_material_from_topics(mid)

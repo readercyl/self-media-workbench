@@ -1546,6 +1546,51 @@ class Store:
             return items, (t, True)
         return self.mutate("topics", _apply)
 
+    def derive_topic(self, source_topic_id, keyword):
+        sid = str(source_topic_id or "").strip()
+        kw = " ".join(str(keyword or "").split()).strip()[:80]
+        if not sid:
+            raise ValueError("缺少源选题ID")
+        if not kw or not _shared_normalize_keyword_key(kw):
+            raise ValueError("请填写衍生选题")
+        nk = _shared_normalize_keyword_key(kw)
+        with self._locked():
+            items = self._read_table("topics")
+            src = next((x for x in items if x.get("id") == sid), None)
+            if not src:
+                raise ValueError("源选题不存在")
+            mat_ids = {m.get("id") for m in self._read_table("materials")}
+            refs = [r for r in dict.fromkeys(src.get("references") or []) if r in mat_ids]
+            ref_key = tuple(sorted(refs))
+            for t in items:
+                if t.get("episode_id") or t.get("decision") == "confirmed":
+                    continue
+                if tuple(sorted(t.get("references") or [])) != ref_key:
+                    continue
+                existing_kws = t.get("keywords") or ([t["keyword"]] if t.get("keyword") else [])
+                if any(_shared_normalize_keyword_key(x) == nk for x in existing_kws):
+                    return t, False
+            ts = now()
+            new_t = {
+                "id": "topic:" + uuid.uuid4().hex[:14],
+                "title": (src.get("title") or kw) if refs else kw,
+                "keyword": kw,
+                "keywords": [kw],
+                "references": refs,
+                "decision": "pending",
+                "origin": "material" if refs else "manual_keyword",
+                "created_at": ts,
+                "updated_at": ts,
+            }
+            if refs and src.get("first_frame_url"):
+                new_t["first_frame_url"] = src["first_frame_url"]
+            if not refs:
+                scopes = normalize_scopes(src.get("account_scopes"), src.get("account_scope"))
+                _apply_scopes(new_t, scopes)
+            items.append(new_t)
+            self._write_table("topics", items)
+            return new_t, True
+
     def remove_material_from_topics(self, material_id):
         mid = str(material_id or "").strip()
         if not mid:

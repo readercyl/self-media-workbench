@@ -186,6 +186,31 @@ class StoreTests(unittest.TestCase):
         t = self.store.all("topics")[0]
         self.assertEqual(t.get("canonical_keyword"), "效率工具")
 
+    def test_derive_topic_creates_independent_record_and_dedups(self):
+        m = self.store.material({"url": "https://www.xiaohongshu.com/explore/ref003", "title": "母题素材"})
+        src, _ = self.store.simple_topic("母题素材", [m["id"]], keyword="土豆姐选题")
+        d1, c1 = self.store.derive_topic(src["id"], "土豆姐选题·翻译提示词，163、QQ邮箱")
+        self.assertTrue(c1)
+        self.assertNotEqual(d1["id"], src["id"])
+        self.assertEqual(d1["references"], [m["id"]])
+        self.assertEqual(d1["keywords"], ["土豆姐选题·翻译提示词，163、QQ邮箱"])
+        self.assertEqual(d1["title"], "母题素材")
+        # Duplicate unlocked derive reuses existing record.
+        d1_dup, c1_dup = self.store.derive_topic(src["id"], "土豆姐选题·翻译提示词，163、QQ邮箱")
+        self.assertFalse(c1_dup)
+        self.assertEqual(d1_dup["id"], d1["id"])
+        # Confirming derived topic does not affect source topic.
+        self.store.decide(d1["id"], {"decision": "confirmed", "episode_id": "视频99"})
+        src_after = self.store.get("topics", src["id"])
+        self.assertFalse(src_after.get("episode_id"))
+        # Self-created topic derive preserves empty refs and uses keyword as title.
+        s0, _ = self.store.create_keyword_topic("母题A")
+        sd, sc = self.store.derive_topic(s0["id"], "母题A·子角度1")
+        self.assertTrue(sc)
+        self.assertEqual(sd["references"], [])
+        self.assertEqual(sd["title"], "母题A·子角度1")
+        self.assertEqual(sd["origin"], "manual_keyword")
+
 
 class JobsTests(unittest.TestCase):
     def test_slim_task_drops_prompt_and_submit_keeps_active(self):
