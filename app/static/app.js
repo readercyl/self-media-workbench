@@ -529,6 +529,7 @@ let impScopeManual = false;
 let impClassifyTimer = null;
 let impClassifySeq = 0;
 let topicSub = ['library', 'dissect', 'cocreate', 'used', 'compare'].includes(savedUI.topicSub) ? savedUI.topicSub : 'library';
+let compareEpFilter = savedUI.compareEpFilter || 'all';
 let topicPoolMode = ['keywords', 'library'].includes(savedUI.topicPoolMode) ? savedUI.topicPoolMode : 'keywords';
 let activeCocreateId = savedUI.activeCocreateId || '';
 let ccPoolQuery = '';
@@ -582,7 +583,7 @@ function saveUIState() {
       radarSub, radarScope, activeBmId, activeTopicId, radarQuery, radarSort, radarView, radarPageSize, radarPage,
       studyScope, studyQuery, studySort, studyView, studyPageSize, studyPage,
       creatorScope, creatorQuery, creatorSort, creatorView, creatorPageSize, creatorPage,
-      topicSub, topicPoolMode, activeCocreateId, topicLibView, usedLibView, topicLibScope, usedOriginFilter, topicLibSort, kwSort, topicLibQuery, sortVer: 3, kwSortVer: 2,
+      topicSub, compareEpFilter, topicPoolMode, activeCocreateId, topicLibView, usedLibView, topicLibScope, usedOriginFilter, topicLibSort, kwSort, topicLibQuery, sortVer: 3, kwSortVer: 2,
       activeDiagVid, labPlat, labBase, lastLatestPubId, posterTheme, reportVid
     }));
   } catch {}
@@ -5551,12 +5552,15 @@ const _isScheduledOrPublished = ep => ep?.stage === 'published' || Boolean(ep?.s
 
 function renderEpisodeCompare(subNav, ctxs) {
   const epNum = ep => Number(ep?.num) || Number(String(ep?.video_id || ep?.folder_name || '').match(/\d+/)?.[0]) || 0;
-  const eps = [...allEpisodes()]
+  const epsAll = [...allEpisodes()]
     .filter(_isScheduledOrPublished)
     .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
-  if (!eps.length) {
+  if (!epsAll.length) {
     return subNav + `<div class="card" style="text-align:center;padding:46px 20px;color:var(--muted)">暂无已定时或已发布作品可对照</div>`;
   }
+  const eps = (compareEpFilter !== 'all' && epsAll.some(x => x.video_id === compareEpFilter))
+    ? epsAll.filter(x => x.video_id === compareEpFilter)
+    : epsAll;
   const dashMap = new Map((state.dashboard?.videos || []).map(v => [v.id, v]));
   const stageBadge = ep => ep.stage === 'published' ? ['已发布', 'green'] : (ep.scheduled_publish_at ? ['已定时', 'blue'] : (ep.stage === 'ready' ? ['待发布', 'blue'] : ['生产中', 'amber']));
 
@@ -5990,13 +5994,27 @@ function renderTopics() {
         <button class="${topicSub === 'used' ? 'active' : ''}" data-tsub="used">已使用（${usedCtxs.length}）</button>
       </div>
       ${topicSub === 'library' ? `<button type="button" class="btn btn-dark btn-sm" data-action="open-create-topic-kw">+ 新建选题</button>` : ''}
-      ${(topicSub === 'cocreate' || topicSub === 'compare') ? `<button class="btn btn-dark btn-sm" data-action="open-new-ep">+ 新建视频任务</button>` : ''}
+      ${topicSub === 'cocreate' ? `<button class="btn btn-dark btn-sm" data-action="open-new-ep">+ 新建视频任务</button>` : ''}
     </div>
     ${topicSub === 'compare' ? (() => {
+      const epNum = ep => Number(ep?.num) || Number(String(ep?.video_id || ep?.folder_name || '').match(/\d+/)?.[0]) || 0;
+      const cmpEps = allEps
+        .filter(_isScheduledOrPublished)
+        .sort((a, b) => epNum(b) - epNum(a) || String(b.date || '').localeCompare(String(a.date || '')));
+      const curVal = (compareEpFilter !== 'all' && cmpEps.some(x => x.video_id === compareEpFilter)) ? compareEpFilter : 'all';
+      const opts = [`<option value="all"${curVal === 'all' ? ' selected' : ''}>全部期次（${cmpEps.length}）</option>`]
+        .concat(cmpEps.map(ep => {
+          const rawT = String(ep.publish_title || ep.short_title || ep.folder_name || '');
+          const shortT = rawT.length > 16 ? `${rawT.slice(0, 16)}…` : rawT;
+          return `<option value="${h(ep.video_id)}"${curVal === ep.video_id ? ' selected' : ''}>${h(ep.video_id)} · ${h(shortT)}</option>`;
+        })).join('');
       const pm = state?.prediction?.model || {};
       const looX = pm.metrics_summary?.loo_cv?.by_platform?.xhs || {};
       const pillTxt = pm.version ? `预测准度 · ${pm.version}${looX.band_hit_pct != null ? `（±30% 猜中 ${looX.band_hit_pct}%）` : ''}` : '预测准度';
-      return `<button class="btn btn-sm pred-model-btn" data-action="open-pred-model">${h(pillTxt)}</button>`;
+      return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="compareEpSelect" class="sel-pill" aria-label="选择期次" style="max-width:240px;font-size:var(--fs-meta);padding:5px 26px 5px 11px">${opts}</select>
+        <button class="btn btn-sm pred-model-btn" data-action="open-pred-model">${h(pillTxt)}</button>
+      </div>`;
     })() : ''}
   </div>`;
 
@@ -11158,6 +11176,12 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.id === 'compareEpSelect') {
+    compareEpFilter = e.target.value || 'all';
+    saveUIState();
+    render();
+    return;
+  }
   if (e.target.id === 'bmFileInput') {
     const file = e.target.files?.[0];
     if (file) {
