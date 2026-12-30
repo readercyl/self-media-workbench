@@ -8849,17 +8849,38 @@ function openVideoModal({ title, videoUrl, poster = '', sourceKey = '', showSafe
 
   const mv = $('modalVideo');
   let fbIdx = 0;
-  mv.addEventListener('error', () => {
-    if (!dlg.open || !mv.getAttribute('src')) return;
+  let fbTimer = 0;
+  const clearFbTimer = () => {
+    if (fbTimer) { clearTimeout(fbTimer); fbTimer = 0; }
+  };
+  const tryNextFallback = reason => {
+    clearFbTimer();
+    if (!dlg.open || !mv.getAttribute('src') || mv.readyState >= 1) return;
     if (fbIdx < fallbackUrls.length) {
       const nextUrl = fallbackUrls[fbIdx++];
       mv.src = nextUrl;
       mv.load();
       if (wasPlaying) mv.play().catch(() => {});
+      armFallbackTimer();
       return;
     }
-    toast('视频直链暂不可播（可能已失效），可点右上角「原帖 ↗」观看', 3600, 'error');
-  });
+    if (reason === 'error') {
+      toast('视频直链暂不可播（可能已失效），可点右上角「原帖 ↗」观看', 3600, 'error');
+    }
+  };
+  const armFallbackTimer = () => {
+    clearFbTimer();
+    const curSrc = mv.getAttribute('src') || '';
+    if (fbIdx >= fallbackUrls.length || !/^https?:\/\//i.test(curSrc)) return;
+    fbTimer = setTimeout(() => {
+      if (dlg.open && mv.readyState < 1) tryNextFallback('timeout');
+    }, 3200);
+  };
+  mv.addEventListener('error', () => tryNextFallback('error'));
+  mv.addEventListener('loadedmetadata', clearFbTimer);
+  mv.addEventListener('canplay', clearFbTimer);
+  dlg.addEventListener('close', clearFbTimer, { once: true });
+  armFallbackTimer();
   const syncUI = bindVideoPlayer({
     vid: mv,
     frame: $('modalPhoneFrame'),
