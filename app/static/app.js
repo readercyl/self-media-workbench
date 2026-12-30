@@ -5843,8 +5843,11 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
       </div>` : `<div class="cc-empty-mini">当前无待拆／进行中项目，去「对标库」或「选题库」点 <b>拆解</b> 加入</div>`}
     </div>
     ${archivedCtxs.length ? `<details class="card cc-panel dissect-archive-box"${isViewingArchive ? ' open' : ''}>
-      <summary class="dissect-archive-sum"><span>已归档拆解</span><span class="card-note">${archivedCtxs.length}</span></summary>
-      <div class="bm-list dissect-archive-list" style="margin-top:8px">
+      <summary class="dissect-archive-sum">
+        <span class="dissect-archive-title"><svg class="dissect-archive-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg><span>已归档拆解</span></span>
+        <span class="card-note">${archivedCtxs.length}</span>
+      </summary>
+      <div class="bm-list dissect-archive-list" style="margin-top:10px">
         ${archivedCtxs.map(renderQueueItem).join('')}
       </div>
     </details>` : ''}
