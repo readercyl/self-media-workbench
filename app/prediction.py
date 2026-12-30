@@ -1648,6 +1648,13 @@ def predict_episode(
     existing_p = preds_store.get(video_id)
     if existing_p and (existing_p.get("calibrated") or existing_p.get("mode") == "oos_loo_backtest") and not overwrite_backtest:
         return existing_p
+    acts = load_actuals_by_video(data_root, 72.0).get(video_id) or {}
+    has_mature = any((acts.get(p) or {}).get("mature_72h") for p in PLATFORMS)
+    trained_ids = set(model.get("trained_video_ids") or [])
+    if (has_mature or video_id in trained_ids) and not overwrite_backtest:
+        if existing_p and existing_p.get("predictions"):
+            return existing_p
+        raise ValueError(f"{video_id} 已满 72h 或已参与训练，仅支持重算未满 72h 的新作品")
     if existing_p and existing_p.get("mode") == "prospective_locked" and not force:
         return existing_p
 
@@ -1667,7 +1674,6 @@ def predict_episode(
         fdoc = existing_f
 
     pred_obj = predict_all_platforms(model, fdoc["features"])
-    acts = load_actuals_by_video(data_root, 72.0).get(video_id) or {}
     entry = {
         "video_id": video_id,
         "mode": "prospective_locked",

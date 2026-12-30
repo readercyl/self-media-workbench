@@ -515,6 +515,23 @@ class PredictionAndAutoresearchTests(unittest.TestCase):
             res = prediction.predict_episode(data_root, "视频1", force=True, use_llm=False, overwrite_backtest=False)
             self.assertEqual(res.get("sentinel"), "keep")
 
+    def test_predict_episode_blocks_trained_video(self):
+        with tempfile.TemporaryDirectory() as td:
+            data_root = Path(td) / "自媒体工作台" / "data"
+            pdir = prediction.pred_dir(data_root)
+            (pdir / "model_state.json").write_text(json.dumps({
+                "version": "v0.10.3",
+                "trained_video_ids": ["视频12"],
+                "platforms": {"xhs": {}},
+            }), encoding="utf-8")
+            sentinel = {"video_id": "视频12", "calibrated": False, "mode": "prospective_locked", "predictions": {"xhs": {}}, "sentinel": "locked"}
+            (pdir / "predictions.json").write_text(json.dumps({"视频12": sentinel}), encoding="utf-8")
+            res = prediction.predict_episode(data_root, "视频12", force=True, use_llm=False, overwrite_backtest=False)
+            self.assertEqual(res.get("sentinel"), "locked")
+            (pdir / "predictions.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                prediction.predict_episode(data_root, "视频12", force=True, use_llm=False, overwrite_backtest=False)
+
     def test_compact_metrics_summary_preserves_counts(self):
         ms = {
             "loo_loss": 0.55,

@@ -5209,14 +5209,34 @@ function _roundLabel(r) {
   return `${subName} · ${tier}`;
 }
 
+function _isPredLearned(entry) {
+  if (!entry) return false;
+  if (entry.calibrated || entry.mode === 'oos_loo_backtest') return true;
+  const cmp = entry.comparison || {};
+  return Boolean(cmp.xhs?.mature_72h || cmp.dy?.mature_72h || cmp.wx?.mature_72h || cmp.bili?.mature_72h);
+}
+
+function _predOriginTag(entry) {
+  const ver = String(entry?.model_version || '').replace('·LOO', ' 盲测').trim();
+  const lockedShort = String(entry?.locked_at || '').slice(5, 10);
+  const lockedFull = String(entry?.locked_at || '').slice(5, 16).replace('T', ' ');
+  if (entry?.mode === 'oos_loo_backtest') {
+    return ['历史回测', `旧期留一法盲测${ver ? `（记录版本：${ver}）` : ''}`];
+  }
+  const lbl = lockedShort ? `发布前锁定 · ${lockedShort}` : '发布前锁定';
+  const tip = `发布前锁定记录${lockedFull ? `（${lockedFull}` : ''}${ver ? `${lockedFull ? ' · ' : '（'}记录版本：${ver}` : ''}${(lockedFull || ver) ? '）' : ''}`;
+  return [lbl, tip];
+}
+
 function predStatusTag(entry) {
   if (!entry) return ['未预测', ''];
   const cmp = entry.comparison || {};
   const xhsM = cmp.xhs?.metrics?.views;
-  if (!entry.calibrated) {
-    if (cmp.xhs && !cmp.xhs.mature_72h) return [`刚发 ${Math.round(cmp.xhs.age_hours || 0)}h`, 'amber'];
-    if (cmp.wx && !cmp.wx.mature_72h) return [`刚发 ${Math.round(cmp.wx.age_hours || 0)}h`, 'amber'];
-    return ['等 72h 数据', 'purple'];
+  const isMature = _isPredLearned(entry);
+  if (!isMature) {
+    const obsPlat = cmp.dy || cmp.wx || cmp.xhs || cmp.bili;
+    if (obsPlat && !obsPlat.mature_72h) return [`刚发 ${Math.round(obsPlat.age_hours || 0)}h`, 'amber'];
+    return ['待发布', 'purple'];
   }
   const coreVals = [
     cmp.xhs?.metrics?.views, cmp.xhs?.metrics?.likes, cmp.xhs?.metrics?.fans,
@@ -5224,7 +5244,7 @@ function predStatusTag(entry) {
     cmp.wx?.metrics?.plays, cmp.wx?.metrics?.likes, cmp.wx?.metrics?.fans,
     cmp.bili?.metrics?.plays, cmp.bili?.metrics?.likes,
   ].filter(Boolean);
-  if (!coreVals.length) return ['已校准', 'blue'];
+  if (!coreVals.length) return ['已满72h', 'blue'];
   const hits = coreVals.filter(x => x.status === 'hit').length;
   if (xhsM?.status === 'hit') return [`猜中 ${hits}/${coreVals.length}`, 'green'];
   if (xhsM?.status === 'above') return [`超预期 ${hits}/${coreVals.length}`, 'green'];
@@ -5257,10 +5277,10 @@ function renderComparePredictionCard(ep) {
     </aside>`;
   }
   const [stLbl, stCls] = predStatusTag(entry);
+  const [origLbl, origTip] = _predOriginTag(entry);
+  const learned = _isPredLearned(entry);
   const p = entry.predictions;
   const c = entry.comparison || {};
-  const rawVer = String(entry.model_version || predData.model?.version || 'v0');
-  const verText = rawVer.replace('·LOO', ' 盲测');
   const hasAnyActual = Boolean(c.xhs || c.dy || c.wx || c.bili);
   const hasAnyMature = Boolean(c.xhs?.mature_72h || c.dy?.mature_72h || c.wx?.mature_72h || c.bili?.mature_72h);
   const rows = [
@@ -5273,7 +5293,7 @@ function renderComparePredictionCard(ep) {
     <div class="cmp-pred-head">
       <div class="cmp-pred-hl">
         <span class="cmp-pred-title">内容预测</span>
-        <span class="cmp-pred-ver">${h(verText)}</span>
+        <span class="cmp-pred-ver" title="${h(origTip)}">${h(origLbl)}</span>
       </div>
       <span class="tag tag-xs ${stCls}">${h(stLbl)}</span>
     </div>
@@ -5310,7 +5330,7 @@ function renderComparePredictionCard(ep) {
         : (hasAnyActual ? '<span class="is-obs">暂＝未满72h</span>' : '<span class="is-rng">围＝参考范围</span>')}</div>
       <div class="cmp-pred-btns">
         <button type="button" class="btn btn-sm" data-pred-detail="${h(ep.video_id)}">详情</button>
-        <button type="button" class="btn btn-sm" data-pred-run="${h(ep.video_id)}" ${busy ? 'disabled' : ''}>${busy ? '重算中…' : (entry.calibrated ? '重测' : '刷新预测')}</button>
+        ${learned ? '' : `<button type="button" class="btn btn-sm" data-pred-run="${h(ep.video_id)}" ${busy ? 'disabled' : ''}>${busy ? '重算中…' : '重算预测'}</button>`}
       </div>
     </div>
   </aside>`;
@@ -5325,62 +5345,99 @@ function showPredDetailModal(vid) {
   const c = entry.comparison || {};
   const labels = predData.feature_labels || {};
   const [stLbl, stCls] = predStatusTag(entry);
-  const verText = String(entry.model_version || '').replace('·LOO', ' 盲测');
+  const [origLbl, origTip] = _predOriginTag(entry);
+  const learned = _isPredLearned(entry);
 
   const platSpec = [
-    ['xhs', '小红书', [['views', '播放数'], ['likes', '点赞数'], ['fans', '涨粉数']], [['favs', '收藏数'], ['ctr_pct', '封面点击%'], ['exit2s_pct', '2秒滑走%'], ['finish5s_pct', '5秒留存%'], ['inter_pct', '互动率%']]],
-    ['dy', '抖音', [['plays', '播放数'], ['likes', '点赞数'], ['fans', '涨粉数']], [['exit2s_pct', '2秒滑走%'], ['finish5s_pct', '5秒留存%']]],
-    ['wx', '视频号', [['plays', '播放数'], ['likes', '点赞数'], ['fans', '涨粉数']], [['spread_pct', '转发推荐%'], ['comp_pct', '完播率%']]],
-    ['bili', 'B站', [['plays', '播放数'], ['likes', '点赞数']], [['exit3s_pct', '3秒滑走%'], ['comp_pct', '完播率%']]],
+    ['xhs', '小红书', [['views', '播放'], ['likes', '点赞'], ['fans', '涨粉']], [['favs', '收藏'], ['ctr_pct', '点击%'], ['exit2s_pct', '2s滑走%'], ['finish5s_pct', '5s留存%'], ['inter_pct', '互动%']]],
+    ['dy', '抖音', [['plays', '播放'], ['likes', '点赞'], ['fans', '涨粉']], [['exit2s_pct', '2s滑走%'], ['finish5s_pct', '5s留存%']]],
+    ['wx', '视频号', [['plays', '播放'], ['likes', '点赞'], ['fans', '涨粉']], [['spread_pct', '转发推荐%'], ['comp_pct', '完播%']]],
+    ['bili', 'B站', [['plays', '播放'], ['likes', '点赞']], [['exit3s_pct', '3s滑走%'], ['comp_pct', '完播%']]],
   ];
 
-  const renderCells = (pp, cm, cols, isCore) => cols.map(([k, lbl]) => {
-    const it = pp[k];
-    if (!it) return '';
-    const ac = cm[k];
+  const _coreCell = (it, ac, isFan) => {
+    if (!it) return '<td class="num pred-dt-empty">—</td>';
+    const pref = isFan ? '+' : '';
     const sCls = ac ? (ac.status === 'hit' ? 'is-hit' : ac.status === 'above' ? 'is-above' : ac.status === 'below' ? 'is-below' : 'is-obs') : '';
-    const pref = k === 'fans' ? '+' : '';
-    return `<div class="pred-m-cell ${isCore ? 'is-core' : ''}">
-      <span>${lbl}</span>
-      <b class="num">${pref}${it.p50}</b>
-      <small class="num">范围 ${pref}${it.p20}–${it.p80}</small>
-      ${ac ? `<em class="num ${sCls}">${ac.status === 'observing' ? '目前' : '实际'} ${pref}${ac.actual}</em>` : ''}
-    </div>`;
-  }).join('');
+    const mark = ac ? (ac.status === 'hit' ? ' ✓' : ac.status === 'above' ? ' ↑' : ac.status === 'below' ? ' ↓' : '') : '';
+    const sub = ac
+      ? `<span class="pred-dt-sub ${sCls}">${ac.status === 'observing' ? '暂' : '实'} ${pref}${ac.actual}${mark}</span>`
+      : `<span class="pred-dt-sub">围 ${pref}${it.p20}–${it.p80}</span>`;
+    return `<td class="num"><div class="pred-dt-main">${pref}${it.p50}</div>${sub}</td>`;
+  };
 
-  const tablesHtml = platSpec.map(([pk, pname, coreCols, secCols]) => {
+  const coreRows = platSpec.map(([pk, pname, coreCols]) => {
     const pp = p[pk] || {};
     const cm = c[pk]?.metrics || {};
-    const ageH = c[pk]?.age_hours;
-    return `<div class="pred-m-sec">
-      <div class="pred-m-sh"><b>${pname}</b><span>${c[pk] ? (c[pk].mature_72h ? `满 72h 实测（${ageH}h）` : `刚发观测（${ageH}h）`) : '待发布'}</span></div>
-      <div class="pred-m-grid cols-${coreCols.length}">${renderCells(pp, cm, coreCols, true)}</div>
-      ${secCols.length ? `<div class="pred-m-grid cols-${secCols.length} is-sub">${renderCells(pp, cm, secCols, false)}</div>` : ''}
-    </div>`;
+    const stText = c[pk] ? (c[pk].mature_72h ? `实测 ${Math.round(c[pk].age_hours || 0)}h` : `刚发 ${Math.round(c[pk].age_hours || 0)}h`) : '待发布';
+    const byKind = Object.fromEntries(coreCols.map(([k]) => [k, true]));
+    const playKey = byKind.views ? 'views' : 'plays';
+    const fanKey = byKind.fans ? 'fans' : null;
+    return `<tr>
+      <td><b>${pname}</b></td>
+      <td class="pred-dt-st">${stText}</td>
+      ${_coreCell(pp[playKey], cm[playKey], false)}
+      ${_coreCell(pp.likes, cm.likes, false)}
+      ${fanKey ? _coreCell(pp[fanKey], cm[fanKey], true) : '<td class="num pred-dt-empty">—</td>'}
+    </tr>`;
+  }).join('');
+
+  const secRows = platSpec.map(([pk, pname, , secCols]) => {
+    const pp = p[pk] || {};
+    const cm = c[pk]?.metrics || {};
+    const items = secCols.map(([k, lbl]) => {
+      const it = pp[k];
+      if (!it) return '';
+      const ac = cm[k];
+      const sCls = ac ? (ac.status === 'hit' ? 'is-hit' : ac.status === 'above' ? 'is-above' : ac.status === 'below' ? 'is-below' : 'is-obs') : '';
+      const actTxt = ac ? ` · <em class="${sCls}">${ac.status === 'observing' ? '暂' : '实'} ${ac.actual}</em>` : '';
+      return `<span class="pred-sub-item num"><span>${lbl}</span><b>${it.p50}</b><small>(${it.p20}–${it.p80})</small>${actTxt}</span>`;
+    }).filter(Boolean).join('');
+    return `<tr><td><b>${pname}</b></td><td><div class="pred-sub-grid">${items || '—'}</div></td></tr>`;
   }).join('');
 
   const factors = (p.xhs?.views?.top_factors || []);
   const featObj = fdoc.features || {};
-  const featBars = Object.keys(featObj).map(k => {
+  const activeSet = new Set((predData.model?.weight_rows || []).map(r => r.feature));
+  const featKeys = Object.keys(featObj);
+  const activeKeys = activeSet.size ? featKeys.filter(k => activeSet.has(k)) : featKeys;
+  const idleKeys = activeSet.size ? featKeys.filter(k => !activeSet.has(k)) : [];
+  const renderFeatList = keys => keys.map(k => {
     const v = Number(featObj[k] || 0);
-    return `<div class="pred-fbar"><span>${h(labels[k] || k)}</span><div><i style="width:${Math.round(v * 100)}%"></i></div><b class="num">${Math.round(v * 100)} 分</b></div>`;
+    return `<div class="pred-fbar"><span>${h(labels[k] || k)}</span><div><i style="width:${Math.round(v * 100)}%"></i></div><b class="num">${Math.round(v * 100)}</b></div>`;
   }).join('');
 
   openModal(`
-    <div class="modal-head"><div class="pred-mh-l"><h3>${h(vid)} · 预测详情</h3><span class="cmp-pred-ver">${h(verText)}</span><span class="tag tag-xs ${stCls}">${h(stLbl)}</span></div><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
+    <div class="modal-head"><div class="pred-mh-l"><h3>${h(vid)} · 预测详情</h3><span class="cmp-pred-ver" title="${h(origTip)}">${h(origLbl)}</span><span class="tag tag-xs ${stCls}">${h(stLbl)}</span></div><button class="btn btn-sm" data-action="close-modal">关闭</button></div>
     <div class="pred-m-meta">
-      <span>标题：<b>${h(fdoc.title || vid)}</b></span>
-      <span>时长 <b class="num">${fdoc.physical?.duration_sec || '—'} 秒</b></span>
-      <span>正文 <b>${fdoc.has_body ? '有' : '无'}</b></span>
-      <span>评估方式 <b>${h(_featSrcLabel(fdoc.source || entry.feature_source))}</b></span>
-      <span>锁定 <b class="num">${h(String(entry.locked_at || '').slice(5, 16).replace('T', ' '))}</b></span>
+      <span><b>${h(fdoc.title || vid)}</b></span>
+      <span><b class="num">${fdoc.physical?.duration_sec || '—'}s</b> · 正文${fdoc.has_body ? '有' : '无'} · ${h(_featSrcLabel(entry.feature_source || fdoc.source))}</span>
     </div>
     ${factors.length ? `<div class="pred-m-factors">${factors.map(f => `<span class="tag tag-xs ${f.impact >= 0 ? 'green' : 'amber'}">${h(f.label)} ${f.impact >= 0 ? '+' : ''}${(f.impact * 100).toFixed(0)}%</span>`).join('')}</div>` : ''}
-    ${tablesHtml}
-    ${featBars ? `<div class="pred-m-sec"><div class="pred-m-sh"><b>内容打分（满分 100）</b><span>不看粉丝量</span></div><div class="pred-fbars">${featBars}</div></div>` : ''}
+    <div class="pred-m-sec">
+      <div class="pred-m-sh"><b>核心指标对照</b><span>预＝发布前/盲测预估 · 实＝满 72h · 围＝参考区间</span></div>
+      <div class="pred-tbl-wrap"><table class="pred-tbl pred-dtbl">
+        <thead><tr><th>平台</th><th>状态</th><th>播放</th><th>点赞</th><th>涨粉</th></tr></thead>
+        <tbody>${coreRows}</tbody>
+      </table></div>
+    </div>
+    <div class="pred-m-sec">
+      <div class="pred-m-sh"><b>辅助指标</b><span>括号内为参考区间</span></div>
+      <div class="pred-tbl-wrap"><table class="pred-tbl pred-dtbl">
+        <tbody>${secRows}</tbody>
+      </table></div>
+    </div>
+    ${featKeys.length ? `<details class="pred-fold">
+      <summary>内容打分（满分 100 · 纯内容盲评，不看粉丝量）</summary>
+      <div class="pred-fold-body">
+        <div class="pred-fold-lbl">当前模型启用（${activeKeys.length} 项）</div>
+        <div class="pred-fgrid-2">${renderFeatList(activeKeys)}</div>
+        ${idleKeys.length ? `<div class="pred-fold-lbl" style="margin-top:8px">暂未启用（${idleKeys.length} 项）</div><div class="pred-fgrid-2 is-muted">${renderFeatList(idleKeys)}</div>` : ''}
+      </div>
+    </details>` : ''}
     <div class="modal-foot">
       <button type="button" class="btn" data-action="close-modal">关闭</button>
-      <button type="button" class="btn btn-dark" data-pred-run="${h(vid)}">重新预测</button>
+      ${learned ? '' : `<button type="button" class="btn btn-dark" data-pred-run="${h(vid)}">重算预测</button>`}
     </div>
   `, 'pred-dlg');
 }
@@ -5446,7 +5503,7 @@ function showPredModelModal() {
       <div><span>小红书点赞猜中</span><b class="num">${loo.xhs?.likes_band_hit_pct ?? '—'}%</b><small>平均差 ±${loo.xhs?.likes_mae ?? '—'} 赞</small></div>
       <div><span>小红书涨粉猜中</span><b class="num">${loo.xhs?.fans_band_hit_pct ?? '—'}%</b><small>平均差 ±${loo.xhs?.fans_mae ?? '—'} 粉</small></div>
       <div><span>视频号播放</span><b class="num">${wxG}</b><small>猜中 ${loo.wx?.band_hit_pct ?? '—'}%</small></div>
-      <div><span>已拿来验过</span><b class="num">${ms.mature_video_count ?? 0} 期</b><small>对比了 ${ms.rounds_count ?? 0} 套方案</small></div>
+      <div><span>已拿来验过</span><b class="num">${ms.mature_video_count ?? 0} 期</b><small>满 20 期自动重筛</small></div>
     </div>
     <div class="pred-m-sec">
       <div class="pred-m-sh"><b>各平台三大指标盲测准度</b><span>不偷看答案 · ±30% 内算猜中</span></div>
@@ -5456,34 +5513,36 @@ function showPredModelModal() {
       </table></div>
     </div>
     <div class="pred-m-sec">
-      <div class="pred-m-sh"><b>筛选过的 ${rounds.length} 套方案</b><span>综合分越高越准</span></div>
-      <div class="pred-tbl-wrap"><table class="pred-tbl">
-        <thead><tr><th>#</th><th>方案</th><th>±30%猜中</th><th>小红书误差</th><th>综合分</th><th>结果</th></tr></thead>
-        <tbody>${roundRows}</tbody>
-      </table></div>
-    </div>
-    ${predData.public_pretrain ? (() => {
-      const pc = predData.public_pretrain.counts || {};
-      const all5 = predData.public_pretrain.all_111_meta_5fold || {};
-      const refGrade = rho => rho >= 0.25 ? '较有参考' : (rho >= 0.12 ? '有点参考' : '参考较弱');
-      return `<div class="pred-m-sec">
-        <div class="pred-m-sh"><b>从对标库学到了什么</b><span>${pc.total_public ?? 0} 条封面 · ${pc.primary_scope_with_video ?? 0} 条视频 · ${pc.transcripts_ok ?? 0} 条摘要</span></div>
-        <div class="pred-m-grid">
-          <div class="pred-m-cell"><span>收藏规律</span><b class="num">${refGrade(all5.save_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.save_like_ratio?.n ?? 0} 条</small></div>
-          <div class="pred-m-cell"><span>转发规律</span><b class="num">${refGrade(all5.share_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.share_like_ratio?.n ?? 0} 条</small></div>
-          <div class="pred-m-cell"><span>评论规律</span><b class="num">${refGrade(all5.comment_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.comment_like_ratio?.n ?? 0} 条</small></div>
-          <div class="pred-m-cell"><span>总点赞参考</span><b class="num">偏高估</b><small>缺少低赞对照</small></div>
-        </div>
-      </div>`;
-    })() : ''}
-    <div class="pred-m-sec">
-      <div class="pred-m-sh"><b>最影响播放的因素</b><span>紫＝加分 · 橙＝减分</span></div>
+      <div class="pred-m-sh"><b>当前最影响播放的因素</b><span>紫＝加分 · 橙＝减分</span></div>
       <div class="pred-fbars">${wBars}</div>
     </div>
+    <details class="pred-fold">
+      <summary>高级选项 · 配方筛选记录与重筛（已对比 ${rounds.length} 套 · 满 20 期前无需调整）</summary>
+      <div class="pred-fold-body">
+        <div class="pred-tbl-wrap"><table class="pred-tbl">
+          <thead><tr><th>#</th><th>方案</th><th>±30%猜中</th><th>小红书误差</th><th>综合分</th><th>结果</th></tr></thead>
+          <tbody>${roundRows}</tbody>
+        </table></div>
+        ${predData.public_pretrain ? (() => {
+          const pc = predData.public_pretrain.counts || {};
+          const all5 = predData.public_pretrain.all_111_meta_5fold || {};
+          const refGrade = rho => rho >= 0.25 ? '较有参考' : (rho >= 0.12 ? '有点参考' : '参考较弱');
+          return `<div class="pred-fold-lbl" style="margin-top:10px">对标库规律（${pc.total_public ?? 0} 条封面 · ${pc.primary_scope_with_video ?? 0} 条视频 · ${pc.transcripts_ok ?? 0} 条摘要）</div>
+            <div class="pred-m-grid">
+              <div class="pred-m-cell"><span>收藏规律</span><b class="num">${refGrade(all5.save_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.save_like_ratio?.n ?? 0} 条</small></div>
+              <div class="pred-m-cell"><span>转发规律</span><b class="num">${refGrade(all5.share_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.share_like_ratio?.n ?? 0} 条</small></div>
+              <div class="pred-m-cell"><span>评论规律</span><b class="num">${refGrade(all5.comment_like_ratio?.spearman_rho ?? 0)}</b><small>样本 ${all5.comment_like_ratio?.n ?? 0} 条</small></div>
+              <div class="pred-m-cell"><span>总点赞参考</span><b class="num">偏高估</b><small>缺少低赞对照</small></div>
+            </div>`;
+        })() : ''}
+        <div class="pred-fold-actions">
+          <button type="button" class="btn btn-sm" data-action="pred-retrain" ${predRetraining ? 'disabled' : ''}>${predRetraining ? '训练中…' : '重新筛选'}</button>
+          <button type="button" class="btn btn-sm btn-dark" data-action="pred-retrain-refresh" ${predRetraining ? 'disabled' : ''}>重筛并刷新未发</button>
+        </div>
+      </div>
+    </details>
     <div class="modal-foot">
       <button type="button" class="btn" data-action="close-modal">关闭</button>
-      <button type="button" class="btn" data-action="pred-retrain" ${predRetraining ? 'disabled' : ''}>${predRetraining ? '训练中…' : '重新筛选'}</button>
-      <button type="button" class="btn btn-dark" data-action="pred-retrain-refresh" ${predRetraining ? 'disabled' : ''}>重筛并刷新未发</button>
     </div>
   `, 'pred-dlg');
 }
