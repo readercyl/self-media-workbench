@@ -3125,7 +3125,7 @@ function renderMaterialStatBox(m) {
   </td>`;
 }
 
-function renderMaterialCardShell(m, profileMaps, { footHtml }) {
+function renderMaterialCardShell(m, profileMaps, { footHtml, picked = false }) {
   const dur = materialDurText(m);
   const refOverlay = `<div class="xhs-badges">${renderPlatformPill(m, 'xhs-badge')}${m.ref_code ? renderRefCodePill(m.ref_code, 'xhs-badge ref-badge') : ''}</div>`;
   const durBadge = dur ? `<span class="xhs-dur-badge" title="视频时长">${h(dur)}</span>` : '';
@@ -3134,7 +3134,7 @@ function renderMaterialCardShell(m, profileMaps, { footHtml }) {
   const cardAuthor = aUrl
     ? `<a class="xhs-author-link" href="${h(aUrl)}" target="_blank" rel="noopener noreferrer" title="${h(`${m.author || '作者'} · 打开${platLbl}主页 ↗`)}">${h(m.author || '—')} ↗</a>`
     : `<span class="xhs-author-text" title="暂无含 token 主页链接（防风控已禁用裸链直跳，建议点原帖进主页）">${h(m.author || '—')}</span>`;
-  return `<article class="xhs-card">
+  return `<article class="xhs-card${picked ? ' is-picked' : ''}">
     ${renderCoverBox(m.cover_url, 'xhs-cover', m.title, refOverlay + durBadge)}
     <div class="xhs-body">
       <div class="xhs-title" title="${h(m.title || '无标题')}">${h(m.title || '无标题')}</div>
@@ -3304,7 +3304,8 @@ function renderGalleryPagerAndBody() {
           <tbody>
             ${shown.map(m => {
               const inStudy = Boolean(m.for_study);
-              return `<tr>
+              const picked = stageMap.has(m.id);
+              return `<tr${picked ? ' class="is-picked"' : ''}>
                 ${renderMaterialMainCell(m)}
                 ${renderMaterialAuthorCell(m, profileMaps)}
                 ${renderMaterialStatBox(m)}
@@ -3328,7 +3329,7 @@ function renderGalleryPagerAndBody() {
             ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题' })}
             <button type="button" class="copy-ico-btn is-ico" data-copy-material="${h(m.id)}" title="复制对标编号与标题发给 AI" aria-label="复制对标编号">${ICO_COPY}</button>
             <button type="button" class="del-btn is-ico" data-del-material="${h(m.id)}" data-title="${h(m.title || m.author || '该对标')}" title="删除" aria-label="删除">×</button>`;
-          return renderMaterialCardShell(m, profileMaps, { footHtml });
+          return renderMaterialCardShell(m, profileMaps, { footHtml, picked: stageMap.has(m.id) });
         }).join('')}
       </div>`;
 
@@ -3460,7 +3461,7 @@ function renderBenchmarks() {
                   const expanded = expandedStudyIds.has(m.id);
                   const studyDate = String(m.study_added_at || '').slice(5, 10);
                   const extraMeta = studyDate ? `<span class="tag purple">学习 ${h(studyDate)}</span>` : '';
-                  return `<tr class="study-parent-tr">
+                  return `<tr class="study-parent-tr${stageMap.has(m.id) ? ' is-picked' : ''}">
                     ${renderMaterialMainCell(m, { extraMetaHtml: extraMeta })}
                     ${renderMaterialAuthorCell(m, profileMaps)}
                     ${renderMaterialStatBox(m)}
@@ -3484,7 +3485,7 @@ function renderBenchmarks() {
                 <button type="button" class="is-learn-btn" data-open-study-content="${h(m.id)}" title="查看笔记正文与语音逐字稿">内容</button>
                 ${renderMaterialStageBtn(m.id, stageMap, { compact: true, addLabel: '+ 选题', addTip: '转为选题并加入选题库' })}
                 <button type="button" class="is-study is-ico" data-toggle-study="${h(m.id)}" title="移出学习素材" aria-label="移出学习素材">×</button>`;
-              return renderMaterialCardShell(m, profileMaps, { footHtml });
+              return renderMaterialCardShell(m, profileMaps, { footHtml, picked: stageMap.has(m.id) });
             }).join('')}
           </div>`;
 
