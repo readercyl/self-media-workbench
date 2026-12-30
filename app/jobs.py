@@ -848,12 +848,11 @@ class Jobs:
             "已校对逐字稿": transcript_for_ai[:10000],
         }
         fallback_tpl = (
-            "你是短视频内容结构拆解编辑。请严格基于校对后的真实逐字稿做精简、直接可用的结构拆解（严禁编造逐字稿里没说的内容）。\n"
+            "你是短视频内容结构拆解编辑。请严格基于校对后的真实逐字稿，把全片概括成 3—4 个大块的精简内容结构（严禁切太碎，严禁编造逐字稿里没说的内容）。\n"
             "输出字段要求：\n"
             "1. hook_quote：原片前 3–5 秒的实际口播原话（直接摘录逐字稿开头，不要改写）；\n"
             "2. hook_type：4–8 字短标签概括开头套路（如「痛点设问」「反常识转折」「结果前置」「栏目开场设题」）；\n"
-            "3. structure_segments：按逐字稿真实内容拆 3—6 段骨架（有时间戳时对齐真实短段位，如 0–6s、6–23s、23–37s；part 写简短段落作用；detail 用大白话精炼写出这一段具体讲了什么，不漏关键步骤或第二条指令，不写空泛套话）；\n"
-            "4. copyable_lines：摘录原片中可直接拿来参考或抄用的提示词指令、核心步骤或金句原文（1—6 条，原样引用，精炼不凑数）；\n"
+            "3. structure_segments：严格控制在 3—4 段粗颗粒度骨架（有时间戳时合并相邻小段，用整数秒粗范围如 0–23s、23–63s、63–75s、75–93s，禁带小数点；part 写简短段名；detail 用 1–2 句大白话讲清这段说了什么，不漏核心转折或关键指令，不写空泛套话）；\n"
             "不调用工具、不联网。"
         )
         tpl = transcribe.paths.load_dissect_prompt("ANALYSIS_PROMPT", self.root) or fallback_tpl
@@ -868,8 +867,7 @@ class Jobs:
         report = {
             "hook_quote": str(res.get("hook_quote") or "").strip(),
             "hook_type": str(res.get("hook_type") or "").strip()[:24],
-            "structure_segments": [s for s in (res.get("structure_segments") or []) if isinstance(s, dict)][:8],
-            "copyable_lines": [str(x).strip() for x in (res.get("copyable_lines") or []) if str(x).strip()][:8],
+            "structure_segments": [s for s in (res.get("structure_segments") or []) if isinstance(s, dict)][:4],
             "has_transcript": True,
             "transcript_engine": str((m0 or {}).get("transcript_engine") or ""),
             "provider": lbl,

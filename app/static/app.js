@@ -6007,22 +6007,24 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
   const epLabel = ep?.video_id || (bm?.episode && bm.episode !== '选题待立项' ? bm.episode : '');
   const unlinkedOpts = allBms.filter(b => b.scope === 'topic' && (!t || b.id !== t.bm_id));
 
-  const renderLines = () => {
+  const renderCodeBlock = () => {
     if (dissectTranscriptView === 'raw' && trRaw) {
-      return `<div class="tr-raw-box">${h(trRaw)}</div>`;
+      return `<pre class="tr-code-box">${h(trRaw)}</pre>`;
     }
-    const cleanLines = trSegs.length
-      ? trSegs.map(s => String(s?.text || '').trim()).filter(Boolean)
-      : transcript.split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
-    return `<div class="tr-lines">${cleanLines.map(line => `<div class="tr-line"><span>${h(line)}</span></div>`).join('')}</div>`;
+    const cleanText = trSegs.length
+      ? trSegs.map(s => String(s?.text || '').trim()).filter(Boolean).join('\n')
+      : transcript.split(/\r?\n+/).map(s => s.trim()).filter(Boolean).join('\n');
+    return `<pre class="tr-code-box">${h(cleanText)}</pre>`;
   };
 
   const step1Done = hasVid && hasCut;
   const step2Done = Boolean(transcript);
   const step3Done = repReady;
   const step4Done = Boolean(ep);
+  const step1Busy = busyDl || busyCut || (busyAll && !step1Done);
+  const step2Busy = busyTr || (busyAll && step1Done && !step2Done);
+  const step3Busy = busyRep || (busyAll && step1Done && step2Done && !step3Done);
   const allDissectDone = Boolean(step2Done && step3Done && (!hasVid || step1Done));
-  const showStartPrimary = Boolean(t && !allDissectDone);
 
   const mainCol = `<div class="dissect-main">
     <div class="card">
@@ -6046,34 +6048,27 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           </div>
         </div>
         <div class="dissect-head-actions">
-          ${showStartPrimary
-            ? `<button type="button" class="btn btn-dark btn-sm" data-run-dissect-all="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${busyAll ? 'disabled' : ''}>${busyAll ? '⏳ 拆解中…' : '▶ 开始拆解'}</button>`
-            : (t ? `<button type="button" class="btn btn-dark btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务写稿'}</button>` : '')}
+          ${t ? `<button type="button" class="btn ${allDissectDone ? '' : 'btn-dark '}btn-sm" data-run-dissect-all="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" data-force="${allDissectDone ? '1' : '0'}" ${busyAll ? 'disabled' : ''}>${busyAll ? '⏳ 拆解中…' : (allDissectDone ? '↻ 重新拆解' : '▶ 开始拆解')}</button>` : ''}
+          ${t ? `<button type="button" class="btn ${allDissectDone ? 'btn-dark ' : ''}btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务写稿'}</button>` : ''}
           ${t ? (isViewingArchive
-            ? `<button type="button" class="btn btn-sm" data-tsub="used" title="返回已使用列表">← 返回</button>`
+            ? `<button type="button" class="btn btn-sm" data-tsub="used">← 返回</button>`
             : (isInProject
-              ? `<button type="button" class="btn btn-sm" data-dissect-dequeue="${h(t.id)}" title="移出活跃拆解队列并归档到「已使用」（原片与拆解内容保留）">移出队列</button>`
-              : `<button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="退回选题库并清理本地下载的视频、封面与拆解缓存">退回选题库</button>`)) : ''}
-          <details class="dissect-more-menu">
-            <summary class="btn btn-sm">⋯</summary>
-            <div class="dissect-more-pop">
-              ${showStartPrimary ? `<button type="button" class="btn btn-sm" data-bind-schedule="${h(t.id)}">${ep ? '改任务' : '→ 建任务写稿'}</button>` : ''}
-              ${t ? `<button type="button" class="btn btn-sm" data-action="copy-agent-brief" data-topic-id="${h(t.id)}">复制 Agent 交接包</button>` : ''}
-              ${m.id && hasVid ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-engine="getnote" ${busyTr ? 'disabled' : ''}>改用 Get笔记重提</button>` : ''}
-              <button type="button" class="btn btn-sm is-danger" data-dissect-delete="1" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-in-project="${isInProject ? '1' : '0'}" data-ep-label="${h(epLabel)}" data-bm-ep="${h(bm?.episode || '')}" data-title="${h(t?.title || bm?.title || m.title || '该素材')}">删除</button>
-            </div>
-          </details>
+              ? `<button type="button" class="btn btn-sm" data-dissect-dequeue="${h(t.id)}" title="移出活跃拆解队列并归档到「已使用」">移出队列</button>`
+              : `<button type="button" class="btn btn-sm" data-return-library="${h(t.id)}" title="退回选题库并清理本地缓存">退回选题库</button>`)) : ''}
+          <button type="button" class="btn btn-sm is-danger" data-dissect-delete="1" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-in-project="${isInProject ? '1' : '0'}" data-ep-label="${h(epLabel)}" data-bm-ep="${h(bm?.episode || '')}" data-title="${h(t?.title || bm?.title || m.title || '该素材')}">删除</button>
         </div>
       </div>
       <div class="dissect-steps">
-        <div class="ds-step ${step1Done ? 'is-done' : 'is-active'}"><b>${step1Done ? '✓' : '1'}</b><span>原片与 3s 帧</span></div>
-        <div class="ds-step ${step2Done ? 'is-done' : (hasVid ? 'is-active' : '')}"><b>${step2Done ? '✓' : '2'}</b><span>逐字稿校对</span></div>
-        <div class="ds-step ${step3Done ? 'is-done' : (!step2Done ? 'is-locked' : 'is-active')}"><b>${step3Done ? '✓' : (step2Done ? '3' : '·')}</b><span>内容结构分析</span></div>
-        <div class="ds-step ${step4Done ? 'is-done' : (step3Done ? 'is-active' : '')}"><b>${step4Done ? '✓' : '4'}</b><span>建任务写稿</span></div>
+        <button type="button" class="ds-step ${step1Done ? 'is-done' : (step1Busy ? 'is-active' : '')}" data-ds-jump="ds-sec-video"><b>${step1Done ? '✓' : (step1Busy ? '⏳' : '1')}</b><span>原片与 3s 帧</span></button>
+        <button type="button" class="ds-step ${step2Done ? 'is-done' : (step2Busy ? 'is-active' : '')}" data-ds-jump="ds-sec-transcript"><b>${step2Done ? '✓' : (step2Busy ? '⏳' : '2')}</b><span>逐字稿校对</span></button>
+        <button type="button" class="ds-step ${step3Done ? 'is-done' : (step3Busy ? 'is-active' : '')}" data-ds-jump="ds-sec-analysis"><b>${step3Done ? '✓' : (step3Busy ? '⏳' : '3')}</b><span>内容结构分析</span></button>
+        ${t
+          ? `<button type="button" class="ds-step ${step4Done ? 'is-done' : ''}" data-bind-schedule="${h(t.id)}"><b>${step4Done ? '✓' : '4'}</b><span>建任务写稿</span></button>`
+          : `<div class="ds-step"><b>4</b><span>建任务写稿</span></div>`}
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" id="ds-sec-video">
       <div class="card-head">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <h3 class="card-title">1. 原片与前 3 秒钩子</h3>
@@ -6087,48 +6082,42 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           ${!hasVid ? `<label class="btn btn-sm bm-upload-lbl">${uploadingBm ? '⏳ 上传中…' : '↑ 上传 MP4'}<input id="bmFileInput" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" data-upload-topic="${h(t?.id || '')}" hidden ${uploadingBm ? 'disabled' : ''}></label>` : ''}
         </div>
       </div>
-      ${hasVid ? `<div class="dissect-video-row">
-        <div class="bm-video-box ${orientCls}">
-          <video controls preload="metadata" playsinline src="${h(bm.video_url)}" poster="${h(coverSrc)}"></video>
+      ${hasVid ? `
+        <div class="dissect-specs" style="margin-top:0">
+          ${meta.duration_sec ? `<span class="tag tag-xs">时长 ${Number(meta.duration_sec).toFixed(1)}s</span>` : ''}
+          ${meta.width && meta.height ? `<span class="tag tag-xs">${meta.width}×${meta.height}</span>` : ''}
+          ${meta.pace_tag ? `<span class="tag tag-xs blue">${h(meta.pace_tag)}</span>` : ''}
+          ${meta.orientation_hint ? `<span class="tag tag-xs">${h(meta.orientation_hint)}</span>` : ''}
+          ${meta.route_hint ? `<span class="tag tag-xs">${h(meta.route_hint)}</span>` : ''}
         </div>
-        <div style="flex:1;min-width:220px">
-          <div class="dissect-specs" style="margin-top:0">
-            ${meta.duration_sec ? `<span class="tag tag-xs">时长 ${Number(meta.duration_sec).toFixed(1)}s</span>` : ''}
-            ${meta.width && meta.height ? `<span class="tag tag-xs">${meta.width}×${meta.height}</span>` : ''}
-            ${meta.pace_tag ? `<span class="tag tag-xs blue">${h(meta.pace_tag)}</span>` : ''}
-            ${meta.orientation_hint ? `<span class="tag tag-xs">${h(meta.orientation_hint)}</span>` : ''}
-            ${meta.route_hint ? `<span class="tag tag-xs">${h(meta.route_hint)}</span>` : ''}
+        <div class="ds-media-strip ${orientCls}${hasCut ? '' : ' is-single'}">
+          <div class="ds-media-tile">
+            <div class="ds-media-box">
+              <video controls preload="metadata" playsinline src="${h(bm.video_url)}" poster="${h(coverSrc)}"></video>
+            </div>
+            <span class="ds-media-cap">原片${meta.duration_sec ? ` · ${Number(meta.duration_sec).toFixed(1)}s` : ''}</span>
           </div>
-          ${hasCut ? `<div class="hook-lab" style="margin-top:12px">
-            <div class="card-head" style="margin-bottom:0">
-              <b class="subhead">0–3s 循环钩子与三联帧</b>
-              <span class="card-note">${h(meta.dissected_at || '')}</span>
-            </div>
-            <div class="hook-lab-grid ${orientCls}">
-              <div class="hook-clip-col">
-                <div class="hook-clip-box ${orientCls}">
-                  ${meta.hook_clip_url ? `<video controls loop playsinline preload="metadata" src="${h(meta.hook_clip_url)}"></video>` : ''}
-                </div>
-                <span class="card-note" style="text-align:center">前 ${Number(meta.hook_duration_sec || 3).toFixed(1)}s</span>
+          ${hasCut ? `
+            <div class="ds-media-tile is-hook">
+              <div class="ds-media-box">
+                ${meta.hook_clip_url ? `<video controls loop playsinline preload="metadata" src="${h(meta.hook_clip_url)}"></video>` : ''}
               </div>
-              <div class="hook-trio">
-                ${meta.frames.map(f => `<div class="hook-frame ${orientCls}" data-zoom="${h(f.url)}">
-                  <img src="${h(f.url)}" alt="${h(f.tag || f.label || '')}">
-                  <span class="f-sec">${Number(f.sec || 0).toFixed(1)}s</span>
-                  ${(f.tag || f.label) ? `<span class="f-lbl">${h(f.tag || f.label)}</span>` : ''}
-                </div>`).join('')}
-              </div>
+              <span class="ds-media-cap">前 ${Number(meta.hook_duration_sec || 3).toFixed(1)}s 循环</span>
             </div>
-            ${repReady && rep.hook_quote ? `<div class="hook-quote-bar">
-              <b>开头原话${rep.hook_type ? ` · ${h(rep.hook_type)}` : ''}</b>
-              <span>${h(rep.hook_quote)}</span>
-            </div>` : ''}
-          </div>` : (repReady && rep.hook_quote ? `<div class="hook-quote-bar">
-            <b>开头原话${rep.hook_type ? ` · ${h(rep.hook_type)}` : ''}</b>
-            <span>${h(rep.hook_quote)}</span>
-          </div>` : '')}
+            ${meta.frames.map(f => `<div class="ds-media-tile is-frame">
+              <div class="ds-media-box" data-zoom="${h(f.url)}">
+                <img src="${h(f.url)}" alt="${h(f.tag || f.label || '')}">
+                <span class="f-sec">${Number(f.sec || 0).toFixed(1)}s</span>
+              </div>
+              <span class="ds-media-cap">${h(f.tag || f.label || `${Number(f.sec || 0).toFixed(1)}s`)}</span>
+            </div>`).join('')}
+          ` : ''}
         </div>
-      </div>` : `<div class="bm-dropzone" id="bmDropzone" data-upload-topic="${h(t?.id || '')}">
+        ${repReady && rep.hook_quote ? `<div class="hook-quote-strip">
+          <span class="hook-quote-tag">${h(rep.hook_type || '开头原话')}</span>
+          <span class="hook-quote-txt">${h(rep.hook_quote)}</span>
+        </div>` : ''}
+      ` : `<div class="bm-dropzone" id="bmDropzone" data-upload-topic="${h(t?.id || '')}">
         ${m.cover_url ? `<img class="bm-drop-thumb" src="${h(m.cover_url)}" alt="">` : ''}
         <div class="card-note">暂无本地原片</div>
         ${t && unlinkedOpts.length ? `<div class="bm-link-row" style="width:100%">
@@ -6142,7 +6131,7 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
     </div>
 
     <div class="dissect-split">
-      <div class="card">
+      <div class="card" id="ds-sec-transcript">
         <div class="card-head">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <h3 class="card-title">2. 口播逐字稿</h3>
@@ -6150,15 +6139,15 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
             ${transcript && m.transcript_proofread_at ? `<span class="tag tag-xs green">已校对</span>` : ''}
           </div>
           <div class="tr-toolbar">
-            ${m.id ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-engine="auto" ${busyTr || busyAll ? 'disabled' : ''}>${busyTr ? '⏳ 转写中…' : (transcript ? '↻ 重提' : '🎙️ 提取')}</button>` : ''}
+            ${m.id ? `<button type="button" class="btn btn-sm" data-extract-mat="${h(m.id)}" data-topic-id="${h(t?.id || '')}" data-bm-id="${h(bm?.id || '')}" data-engine="auto" ${busyTr || busyAll ? 'disabled' : ''}>${busyTr ? '⏳ 转写中…' : (transcript ? '↻ 重提' : '提取')}</button>` : ''}
             ${transcript && trRaw ? `<button type="button" class="btn btn-sm" data-tr-view="${dissectTranscriptView === 'raw' ? 'clean' : 'raw'}">${dissectTranscriptView === 'raw' ? '校对稿' : '原始稿'}</button>` : ''}
             ${transcript ? `<button type="button" class="btn btn-sm" data-copy="${h(transcript)}">复制</button>` : ''}
           </div>
         </div>
-        ${transcript ? renderLines() : `<div class="card-note">${m.id ? '暂无逐字稿' : '暂无关联帖子'}</div>`}
+        ${transcript ? renderCodeBlock() : `<div class="card-note">${m.id ? '暂无逐字稿' : '暂无关联帖子'}</div>`}
       </div>
 
-      ${t ? `<div class="card">
+      ${t ? `<div class="card" id="ds-sec-analysis">
         <div class="card-head">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <h3 class="card-title">3. 内容结构分析</h3>
@@ -6168,25 +6157,11 @@ function renderDissectDesk(subNav, dissectCtxs, archivedCtxs = []) {
           </div>
           <button type="button" class="btn btn-sm" data-run-dissect-report="${h(t.id)}" data-bm-id="${h(bm?.id || '')}" ${(!transcript || busyRep || busyAll) ? 'disabled' : ''}>${busyRep ? '⏳ 分析中…' : (rep ? '↻ 重析' : '分析')}</button>
         </div>
-        ${repReady ? `<div class="rep-box">
-          ${Array.isArray(rep.structure_segments) && rep.structure_segments.length ? `<div>
-            <div class="rep-sec-lbl">段落骨架</div>
-            <div class="rep-segs">
-              ${rep.structure_segments.map(seg => `<div class="rep-seg">
-                <em>${h(seg.span || '')}</em>
-                <div><b>${h(seg.part || '')}</b>${seg.detail ? `：${h(seg.detail)}` : ''}</div>
-              </div>`).join('')}
-            </div>
-          </div>` : ''}
-          ${Array.isArray(rep.copyable_lines) && rep.copyable_lines.length ? `<div>
-            <div class="rep-sec-lbl">关键原句 / 指令</div>
-            <div class="rep-copy-list">
-              ${rep.copyable_lines.map(line => `<div class="rep-copy-item">
-                <span>${h(line)}</span>
-                <button type="button" class="btn btn-sm" data-copy="${h(line)}">复制</button>
-              </div>`).join('')}
-            </div>
-          </div>` : ''}
+        ${repReady ? `<div class="rep-segs">
+          ${(Array.isArray(rep.structure_segments) ? rep.structure_segments : []).map(seg => `<div class="rep-seg">
+            <em>${h(seg.span || '')}</em>
+            <div><b>${h(seg.part || '')}</b>${seg.detail ? `：${h(seg.detail)}` : ''}</div>
+          </div>`).join('')}
         </div>` : `<div class="card-note">${transcript ? (repStale ? '旧版无稿结果已忽略，点击「重析」' : '就绪，点击「分析」') : '先完成逐字稿'}</div>`}
       </div>` : ''}
     </div>
@@ -9881,13 +9856,19 @@ document.addEventListener('click', async e => {
       dissectTranscriptView = btn.dataset.trView === 'raw' ? 'raw' : 'clean';
       return render();
     }
+    if (btn.dataset.dsJump) {
+      const target = document.getElementById(btn.dataset.dsJump);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     if (btn.dataset.runDissectAll) {
       const tid = btn.dataset.runDissectAll;
       const bmId = btn.dataset.bmId || '';
+      const force = btn.dataset.force === '1';
       dissectingAllId = tid;
       render();
       try {
-        const res = await post('/api/topics/dissect-all', { id: tid, bm_id: bmId });
+        const res = await post('/api/topics/dissect-all', { id: tid, bm_id: bmId, force });
         if (res.task_id) await pollTask(res.task_id, '一键拆解爆款');
         dissectTranscriptView = 'clean';
       } finally {

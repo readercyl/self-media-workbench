@@ -335,9 +335,8 @@ DISSECT_REPORT_SCHEMA = {
                 "required": ["span", "part", "detail"],
             },
         },
-        "copyable_lines": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["hook_quote", "hook_type", "structure_segments", "copyable_lines"],
+    "required": ["hook_quote", "hook_type", "structure_segments"],
 }
 
 COCREATE_QUESTIONS_SCHEMA = {
