@@ -3222,7 +3222,7 @@ button.scope-tag:hover{filter:brightness(.95)}
 .wb-textarea{resize:vertical;line-height:1.5;min-height:68px}
 .wb-readonly{width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:10px;padding:8px 11px;font-size:var(--fs-meta);font-weight:var(--fw-regular);color:var(--muted);background:var(--subtle);word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .wb-oai-box{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--subtle)}
-.wb-feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.wb-feat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 .wb-feat-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:#fff;cursor:pointer;font-size:var(--fs-body);font-weight:var(--fw-medium);color:var(--ink);transition:border-color .15s ease,background .15s ease}
 .wb-feat-card:hover{border-color:var(--border-strong);background:var(--subtle)}
 .wb-feat-card input[type="checkbox"]{appearance:none;-webkit-appearance:none;position:relative;width:36px;height:20px;margin:0;border:0;border-radius:999px;background:#d1d5db;cursor:pointer;flex-shrink:0;transition:background .2s ease}

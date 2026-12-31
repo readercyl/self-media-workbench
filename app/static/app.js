@@ -209,7 +209,6 @@ function openSetupWizard(step = 1) {
   ` : `
     <div class="wb-feat-grid">
       <label class="wb-feat-card"><span>商单引擎</span><input type="checkbox" id="wizFeatSponsor" ${f.sponsor ? 'checked' : ''}></label>
-      <label class="wb-feat-card"><span>海外占位（X / YouTube）</span><input type="checkbox" id="wizFeatExtra" ${f.extra_platforms ? 'checked' : ''}></label>
       <label class="wb-feat-card"><span>Get笔记逐字稿</span><input type="checkbox" id="wizFeatGetnote" ${f.getnote ? 'checked' : ''}></label>
       <label class="wb-feat-card"><span>飞书素材拉取</span><input type="checkbox" id="wizFeatFeishu" ${f.feishu ? 'checked' : ''}></label>
     </div>
@@ -240,7 +239,7 @@ function openSetupWizard(step = 1) {
       wbSetup.features = {
         ...wbSetup.features,
         sponsor: Boolean($('wizFeatSponsor')?.checked),
-        extra_platforms: Boolean($('wizFeatExtra')?.checked),
+        extra_platforms: Boolean(wbSetup.features?.extra_platforms),
         getnote: Boolean($('wizFeatGetnote')?.checked),
         feishu: Boolean($('wizFeatFeishu')?.checked),
         tikhub: false,
@@ -1282,7 +1281,6 @@ function saveOvPlatforms(next) {
 }
 
 function isOvPlatOn(key) {
-  if ((key === 'x' || key === 'yt') && !wbSetup.features?.extra_platforms) return false;
   return Boolean(ovPlats[key]);
 }
 
@@ -1342,7 +1340,6 @@ function buildGeneralSettingsTabHtml() {
         <div class="wb-sec-title">可选模块</div>
         <div class="wb-feat-grid">
           <label class="wb-feat-card"><span>商单引擎</span><input type="checkbox" id="setFeatSponsor" ${f.sponsor ? 'checked' : ''}></label>
-          <label class="wb-feat-card"><span>海外占位（X / YouTube）</span><input type="checkbox" id="setFeatExtra" ${f.extra_platforms ? 'checked' : ''}></label>
           <label class="wb-feat-card"><span>Get笔记逐字稿</span><input type="checkbox" id="setFeatGetnote" ${f.getnote ? 'checked' : ''}></label>
           <label class="wb-feat-card"><span>飞书素材拉取</span><input type="checkbox" id="setFeatFeishu" ${f.feishu ? 'checked' : ''}></label>
         </div>
@@ -11421,7 +11418,7 @@ document.addEventListener('click', async e => {
           features: {
             ...wbSetup.features,
             sponsor: Boolean($('setFeatSponsor')?.checked),
-            extra_platforms: Boolean($('setFeatExtra')?.checked),
+            extra_platforms: Boolean(wbSetup.features?.extra_platforms),
             getnote: Boolean($('setFeatGetnote')?.checked),
             feishu: Boolean($('setFeatFeishu')?.checked),
             tikhub: false,
